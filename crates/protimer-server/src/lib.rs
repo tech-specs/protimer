@@ -117,6 +117,8 @@ pub async fn start(
         .route("/api/state", get(get_state))
         .route("/api/command", post(post_command))
         .route("/ws", get(ws_upgrade))
+        // Remote commands are tiny; bound request bodies accordingly.
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(cfg.http_addr).await?;

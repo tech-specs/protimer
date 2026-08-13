@@ -53,6 +53,11 @@
       {#if status.osc_port}· OSC {status.osc_port}{/if}
       {#if status.pin_required}· PIN required{/if}
     </div>
+    {#if status.osc_port}
+      <div class="muted small">
+        ⚠ OSC has no authentication (UDP) — rely on network isolation.
+      </div>
+    {/if}
     <div class="addrs mono">
       {#each status.addresses as addr (addr)}
         <div>http://{addr}:{status.http_port}/</div>
