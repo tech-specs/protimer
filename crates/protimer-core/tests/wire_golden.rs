@@ -18,7 +18,9 @@ fn golden(name: &str, value: &impl serde::Serialize) {
         return;
     }
     let expected = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("missing golden {name}; run with UPDATE_GOLDENS=1"));
+        .unwrap_or_else(|_| panic!("missing golden {name}; run with UPDATE_GOLDENS=1"))
+        // Robust against CRLF checkouts regardless of git config.
+        .replace("\r\n", "\n");
     assert_eq!(
         pretty.trim(),
         expected.trim(),
