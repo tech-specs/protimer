@@ -7,7 +7,10 @@
 //! same engine funnel as the operator UI and keyboard.
 
 pub mod osc;
+pub mod remote;
 mod remote_ui;
+
+pub use remote::{RemoteCommandV1, RemoteError};
 
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
@@ -88,8 +91,14 @@ pub async fn start(
         });
     }
 
+    // /api/v1 + /ws/v1 are the canonical public surface; the unversioned
+    // paths remain as aliases of v1 for the embedded remote and existing
+    // Companion mappings. Both go through the same RemoteCommandV1 allowlist.
     let app = Router::new()
         .route("/", get(serve_remote_ui))
+        .route("/api/v1/state", get(get_state))
+        .route("/api/v1/command", post(post_command))
+        .route("/ws/v1", get(ws_upgrade))
         .route("/api/state", get(get_state))
         .route("/api/command", post(post_command))
         .route("/ws", get(ws_upgrade))
@@ -153,12 +162,12 @@ async fn post_command(
     if !pin_ok(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
     }
-    match serde_json::from_str::<Command>(&body) {
+    match remote::parse_remote_json(&body) {
         Ok(cmd) => {
             let _ = state.cmd_tx.send((cmd, CommandSource::HttpApi)).await;
             (StatusCode::ACCEPTED, "ok").into_response()
         }
-        Err(e) => (StatusCode::BAD_REQUEST, format!("bad command: {e}")).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
     }
 }
 
@@ -229,7 +238,7 @@ async fn handle_ws(mut socket: WebSocket, state: ServerState, mut authed: bool) 
             },
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(text))) => {
-                    if let Ok(cmd) = serde_json::from_str::<Command>(&text) {
+                    if let Ok(cmd) = remote::parse_remote_json(&text) {
                         let _ = state.cmd_tx.send((cmd, CommandSource::WebSocket)).await;
                     }
                 }

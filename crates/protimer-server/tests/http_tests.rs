@@ -110,6 +110,42 @@ async fn bad_command_is_rejected() {
 }
 
 #[tokio::test]
+async fn internal_commands_rejected_at_http_boundary() {
+    // Document/config operations exist internally but must never be
+    // reachable over the network (RemoteCommandV1 allowlist).
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    for (path, body) in [
+        ("/api/command", r#"{"type":"set_rundown","rundown":{"segments":[]}}"#),
+        ("/api/v1/command", r#"{"type":"load_project","project":{}}"#),
+        ("/api/v1/command", r#"{"type":"set_outputs","outputs":[]}"#),
+        ("/api/v1/command", r#"{"type":"adjust_timer","delta_ms":99999999999}"#),
+    ] {
+        let status = http_post(handle.http_addr, path, body).await;
+        assert_eq!(status, 400, "must reject {body} on {path}");
+    }
+    // Nothing leaked through to the engine channel.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), cmd_rx.recv())
+            .await
+            .is_err(),
+        "no command may reach the engine from rejected payloads"
+    );
+}
+
+#[tokio::test]
+async fn v1_routes_serve_state_and_commands() {
+    let (handle, mut cmd_rx, snap_tx) = spawn_server(None, false).await;
+    snap_tx.send(sample_snapshot()).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (status, _) = http_get(handle.http_addr, "/api/v1/state", None).await;
+    assert_eq!(status, 200);
+    let status = http_post(handle.http_addr, "/api/v1/command", r#"{"type":"next_cue"}"#).await;
+    assert_eq!(status, 202);
+    let (cmd, _) = cmd_rx.recv().await.unwrap();
+    assert!(matches!(cmd, Command::NextCue));
+}
+
+#[tokio::test]
 async fn state_endpoint_serves_latest_snapshot() {
     let (handle, _cmd_rx, snap_tx) = spawn_server(None, false).await;
     let (status, _) = http_get(handle.http_addr, "/api/state", None).await;

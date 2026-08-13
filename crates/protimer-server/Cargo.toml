@@ -8,6 +8,7 @@ license.workspace = true
 protimer-core = { path = "../protimer-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["rt", "sync", "time", "net", "macros"] }
 rosc = "0.11"
