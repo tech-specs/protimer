@@ -21,7 +21,7 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) {
         let events = engine.apply(cmd, now);
         (events, engine.snapshot(now, wall_ms()))
     };
-    state.dirty.store(true, Ordering::Relaxed);
+    state.mark_dirty();
     for event in &events {
         log_event(app, event, source);
     }
@@ -132,26 +132,36 @@ pub fn spawn_tick_task(app: AppHandle) {
     });
 }
 
-/// Debounced autosave: every few seconds, if anything changed, write the
-/// project container + runtime position to the app-data autosave directory.
+/// Debounced autosave with retry and operator-visible health.
+///
+/// The mutation counter is captured before the write and the "saved" cursor
+/// advances ONLY after durable success, so a failed checkpoint retries on
+/// the next tick without requiring another user mutation. Health transitions
+/// (healthy / delayed / failed) are emitted as "autosave-health" and cleared
+/// exclusively by a successful checkpoint.
 pub fn spawn_autosave_task(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
+        let mut last_saved: u64 = 0;
+        let mut failures: u32 = 0;
         loop {
             interval.tick().await;
             let state = app.state::<AppState>();
-            if !state.dirty.swap(false, Ordering::Relaxed) {
+            let generation = state.dirty.load(Ordering::Relaxed);
+            if generation == last_saved {
                 continue;
             }
             let (bundle, runtime) = {
                 let engine = state.engine.lock().unwrap();
                 let assets = state.assets.lock().unwrap();
+                let mut runtime = engine.export_runtime(Instant::now(), wall_ms());
+                runtime.generation = generation;
                 (
                     protimer_persist::ProjectBundle {
                         project: engine.project().clone(),
                         assets: assets.clone(),
                     },
-                    engine.export_runtime(Instant::now(), wall_ms()),
+                    runtime,
                 )
             };
             let dir = state.autosave_dir.clone();
@@ -159,9 +169,40 @@ pub fn spawn_autosave_task(app: AppHandle) {
                 protimer_persist::save_autosave(&dir, &bundle, &runtime)
             })
             .await;
-            if let Ok(Err(e)) = result {
-                let _ = app.emit("show-log", &format!("autosave failed: {e}"));
+            match result {
+                Ok(Ok(())) => {
+                    last_saved = generation;
+                    if failures > 0 {
+                        failures = 0;
+                        emit_autosave_health(&app, crate::state::AutosaveHealth::healthy());
+                        let _ = app.emit("show-log", "autosave recovered");
+                    }
+                }
+                Ok(Err(e)) => {
+                    failures += 1;
+                    report_autosave_failure(&app, failures, e.to_string());
+                }
+                Err(e) => {
+                    failures += 1;
+                    report_autosave_failure(&app, failures, format!("task join: {e}"));
+                }
             }
         }
     });
+}
+
+fn report_autosave_failure(app: &AppHandle, failures: u32, error: String) {
+    let _ = app.emit("show-log", &format!("autosave failed ({failures}x): {error}"));
+    emit_autosave_health(
+        app,
+        crate::state::AutosaveHealth {
+            status: if failures >= 3 { "failed" } else { "delayed" },
+            consecutive_failures: failures,
+            error: Some(error),
+        },
+    );
+}
+
+fn emit_autosave_health(app: &AppHandle, health: crate::state::AutosaveHealth) {
+    let _ = app.emit("autosave-health", &health);
 }

@@ -212,9 +212,7 @@ pub fn upload_logo(app: AppHandle, path: PathBuf) -> CmdResult<String> {
         .lock()
         .unwrap()
         .insert(LOGO_ID.to_string(), bytes);
-    state
-        .dirty
-        .store(true, std::sync::atomic::Ordering::Relaxed);
+    state.mark_dirty();
     // Bump layout_rev via the command funnel so every window refetches.
     let outputs = state.engine.lock().unwrap().project().outputs.clone();
     dispatch_command(&app, Command::SetOutputs { outputs }, CommandSource::System);

@@ -1,9 +1,29 @@
 use protimer_core::{Engine, StateSnapshot};
 use protimer_persist::{Assets, RecoveryData};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tokio::sync::broadcast;
+
+/// Operator-facing autosave health, emitted on transitions as the
+/// "autosave-health" event. Cleared to Healthy ONLY by a durable success.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AutosaveHealth {
+    /// "healthy" | "delayed" | "failed"
+    pub status: &'static str,
+    pub consecutive_failures: u32,
+    pub error: Option<String>,
+}
+
+impl AutosaveHealth {
+    pub fn healthy() -> Self {
+        Self {
+            status: "healthy",
+            consecutive_failures: 0,
+            error: None,
+        }
+    }
+}
 
 /// Shared app state. The engine is the single source of truth for show state;
 /// everything else here is app plumbing (assets for `ptasset://`, autosave
@@ -11,8 +31,10 @@ use tokio::sync::broadcast;
 pub struct AppState {
     pub engine: Mutex<Engine>,
     pub assets: Mutex<Assets>,
-    /// Set on any mutating command; drained by the autosave task.
-    pub dirty: AtomicBool,
+    /// Mutation counter (doubles as the autosave generation). The autosave
+    /// task tracks the last durably-saved value and never advances it on a
+    /// failed write, so failures retry without needing another mutation.
+    pub dirty: AtomicU64,
     /// Last snapshot emitted to windows, for change-detection at tick time.
     pub last_emitted: Mutex<Option<StateSnapshot>>,
     pub autosave_dir: PathBuf,
@@ -30,13 +52,19 @@ impl AppState {
         Self {
             engine: Mutex::new(Engine::new(Default::default())),
             assets: Mutex::new(Assets::new()),
-            dirty: AtomicBool::new(false),
+            dirty: AtomicU64::new(0),
             last_emitted: Mutex::new(None),
             autosave_dir,
             recovery: Mutex::new(None),
             snap_tx: broadcast::channel(16).0,
             lan_server: Mutex::new(None),
         }
+    }
+}
+
+impl AppState {
+    pub fn mark_dirty(&self) {
+        self.dirty.fetch_add(1, Ordering::Relaxed);
     }
 }
 

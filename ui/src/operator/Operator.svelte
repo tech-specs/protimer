@@ -9,9 +9,11 @@
     getSnapshot,
     importCsv,
     loadProject,
+    onAutosaveHealth,
     onShowLog,
     onSnapshot,
     saveProject,
+    type AutosaveHealth,
   } from "../lib/ipc";
   import { fmtClock, fmtTimer } from "../lib/format";
   import type { ConfigView, StateSnapshot } from "../lib/types";
@@ -35,6 +37,7 @@
     has_runtime: boolean;
   } | null = $state(null);
   let lastProjectPath: string | null = $state(null);
+  let autosaveHealth: AutosaveHealth | null = $state(null);
   let messageInput: HTMLInputElement | null = $state(null);
   let lastRevs = "";
 
@@ -59,6 +62,9 @@
       }),
       onShowLog((line) => {
         logLines = [...logLines.slice(-199), line];
+      }),
+      onAutosaveHealth((health) => {
+        autosaveHealth = health;
       }),
     ];
     window.addEventListener("keydown", onKey);
@@ -191,7 +197,20 @@
         <button onclick={doExportCsv}>Export CSV…</button>
         <button onclick={() => invoke("open_editor")}>Layout Editor</button>
       </div>
-      <div class="clock mono">{fmtClock(snapshot.clock_ms)}</div>
+      <div class="row">
+        {#if autosaveHealth && autosaveHealth.status !== "healthy"}
+          <span
+            class="health-chip"
+            class:failed={autosaveHealth.status === "failed"}
+            title={autosaveHealth.error ?? ""}
+          >
+            {autosaveHealth.status === "failed"
+              ? "AUTOSAVE FAILED"
+              : "Autosave delayed"}
+          </span>
+        {/if}
+        <div class="clock mono">{fmtClock(snapshot.clock_ms)}</div>
+      </div>
     </header>
 
     <main>
@@ -309,6 +328,24 @@
   .clock {
     font-size: 22px;
     font-weight: 600;
+  }
+  .health-chip {
+    background: var(--amber);
+    color: #000;
+    font-weight: 700;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+  .health-chip.failed {
+    background: var(--red);
+    color: #fff;
+    animation: blink-chip 1s steps(2, start) infinite;
+  }
+  @keyframes blink-chip {
+    50% {
+      opacity: 0.4;
+    }
   }
   main {
     flex: 1;

@@ -35,6 +35,18 @@ export function onMonitorsChanged(cb: () => void): Promise<UnlistenFn> {
   return listen("monitors-changed", () => cb());
 }
 
+export interface AutosaveHealth {
+  status: "healthy" | "delayed" | "failed";
+  consecutive_failures: number;
+  error: string | null;
+}
+
+export function onAutosaveHealth(
+  cb: (health: AutosaveHealth) => void,
+): Promise<UnlistenFn> {
+  return listen<AutosaveHealth>("autosave-health", (e) => cb(e.payload));
+}
+
 export const getSnapshot = () => invoke<StateSnapshot>("get_snapshot");
 export const getConfig = () => invoke<ConfigView>("get_config");
 export const listMonitors = () => invoke<MonitorInfo[]>("list_monitors");
