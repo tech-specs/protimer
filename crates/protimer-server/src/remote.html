@@ -106,15 +106,21 @@ function render() {
   document.getElementById("blackout").textContent = snap.blackout ? "Blackout ON" : "Blackout";
 }
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => {
-    document.getElementById("conn").textContent = "● live";
-    document.getElementById("conn").style.color = "var(--green)";
-    if (pin) ws.send(JSON.stringify({pin}));
-  };
+  ws = new WebSocket(`ws://${location.host}/ws/v1`);
   ws.onmessage = (e) => {
     const data = JSON.parse(e.data);
-    if (data.error === "bad pin") { pin = prompt("PIN:"); connect(); return; }
+    // Explicit handshake: nothing flows until "authenticated".
+    if (data.type === "auth_required") {
+      if (!pin) pin = prompt("PIN:");
+      ws.send(JSON.stringify({type: "authenticate", pin: pin ?? ""}));
+      return;
+    }
+    if (data.type === "auth_failed") { pin = null; return; }
+    if (data.type === "authenticated") {
+      document.getElementById("conn").textContent = "● live";
+      document.getElementById("conn").style.color = "var(--green)";
+      return;
+    }
     if (data.seq !== undefined) { snap = data; render(); }
   };
   ws.onclose = () => {

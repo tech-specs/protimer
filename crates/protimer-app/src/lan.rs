@@ -109,14 +109,14 @@ pub async fn start_lan_server(
         });
     }
 
-    let cfg = protimer_server::ServerCfg {
-        http_addr: format!("0.0.0.0:{http_port}").parse().map_err(|e| format!("{e}"))?,
-        osc_addr: osc_enabled
+    let cfg = protimer_server::ServerCfg::new(
+        format!("0.0.0.0:{http_port}").parse().map_err(|e| format!("{e}"))?,
+        osc_enabled
             .then(|| format!("0.0.0.0:{osc_port}").parse())
             .transpose()
             .map_err(|e| format!("{e}"))?,
         pin,
-    };
+    );
     let handle = protimer_server::start(cfg, cmd_tx, state.snap_tx.clone())
         .await
         .map_err(|e| format!("failed to bind LAN server: {e}"))?;

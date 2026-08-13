@@ -21,6 +21,7 @@ async fn spawn_server(
             http_addr: "127.0.0.1:0".parse().unwrap(),
             osc_addr: osc.then(|| "127.0.0.1:0".parse().unwrap()),
             pin,
+            auth_timeout: Duration::from_millis(300),
         },
         cmd_tx,
         snap_tx.clone(),

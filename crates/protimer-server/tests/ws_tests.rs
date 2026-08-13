@@ -1,0 +1,204 @@
+//! WebSocket auth-handshake contract tests against a real bound server.
+//! Protocol: auth_required -> authenticate(pin) -> authenticated/auth_failed.
+//! No snapshots and no command processing before authentication.
+
+use futures_util::{SinkExt, StreamExt};
+use protimer_core::{Command, CommandSource, Engine, Project, Segment};
+use protimer_server::{start, ServerCfg, ServerHandle};
+use std::time::{Duration, Instant};
+use tokio::sync::{broadcast, mpsc};
+use tokio_tungstenite::tungstenite::Message;
+
+type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn spawn_server(
+    pin: Option<String>,
+) -> (
+    ServerHandle,
+    mpsc::Receiver<(Command, CommandSource)>,
+    broadcast::Sender<protimer_core::StateSnapshot>,
+) {
+    let (cmd_tx, cmd_rx) = mpsc::channel(64);
+    let (snap_tx, _) = broadcast::channel(16);
+    let handle = start(
+        ServerCfg {
+            http_addr: "127.0.0.1:0".parse().unwrap(),
+            osc_addr: None,
+            pin,
+            auth_timeout: Duration::from_millis(300),
+        },
+        cmd_tx,
+        snap_tx.clone(),
+    )
+    .await
+    .unwrap();
+    (handle, cmd_rx, snap_tx)
+}
+
+async fn ws_connect(handle: &ServerHandle) -> WsStream {
+    let url = format!("ws://{}/ws/v1", handle.http_addr);
+    let (stream, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    stream
+}
+
+async fn next_json(ws: &mut WsStream) -> Option<serde_json::Value> {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(2), ws.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                return serde_json::from_str(&text).ok();
+            }
+            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => return None,
+            Ok(Some(Ok(_))) => continue,
+            Ok(Some(Err(_))) | Err(_) => return None,
+        }
+    }
+}
+
+fn sample_snapshot() -> protimer_core::StateSnapshot {
+    let mut project = Project::default();
+    project
+        .rundown
+        .segments
+        .push(Segment::new("Only", Duration::from_secs(60)));
+    let mut engine = Engine::new(project);
+    let now = Instant::now();
+    engine.apply(Command::StartTimer, now);
+    engine.snapshot(now, 1_000_000)
+}
+
+#[tokio::test]
+async fn no_pin_authenticates_immediately_and_streams() {
+    let (handle, _cmd_rx, snap_tx) = spawn_server(None).await;
+    let mut ws = ws_connect(&handle).await;
+    let first = next_json(&mut ws).await.unwrap();
+    assert_eq!(first["type"], "authenticated");
+
+    snap_tx.send(sample_snapshot()).unwrap();
+    let snap = next_json(&mut ws).await.unwrap();
+    assert!(snap["seq"].is_number(), "snapshot flows after auth");
+}
+
+#[tokio::test]
+async fn pin_flow_good_pin() {
+    let (handle, mut cmd_rx, snap_tx) = spawn_server(Some("1234".into())).await;
+    let mut ws = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
+
+    ws.send(Message::Text(
+        r#"{"type":"authenticate","pin":"1234"}"#.into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
+
+    // Commands and snapshots flow after auth.
+    ws.send(Message::Text(r#"{"type":"next_cue"}"#.into()))
+        .await
+        .unwrap();
+    let (cmd, source) = cmd_rx.recv().await.unwrap();
+    assert!(matches!(cmd, Command::NextCue));
+    assert_eq!(source, CommandSource::WebSocket);
+
+    snap_tx.send(sample_snapshot()).unwrap();
+    assert!(next_json(&mut ws).await.unwrap()["seq"].is_number());
+}
+
+#[tokio::test]
+async fn bad_pin_gets_auth_failed_and_close() {
+    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    let mut ws = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
+    ws.send(Message::Text(
+        r#"{"type":"authenticate","pin":"9999"}"#.into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_failed");
+    assert!(next_json(&mut ws).await.is_none(), "socket closes after failure");
+}
+
+#[tokio::test]
+async fn no_state_leaks_and_no_commands_before_auth() {
+    let (handle, mut cmd_rx, snap_tx) = spawn_server(Some("1234".into())).await;
+    // A snapshot exists before the client connects.
+    snap_tx.send(sample_snapshot()).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let mut ws = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
+
+    // Try to issue a command INSTEAD of authenticating.
+    ws.send(Message::Text(r#"{"type":"next_cue"}"#.into()))
+        .await
+        .unwrap();
+    // Live snapshots broadcast while unauthenticated must not reach us either.
+    snap_tx.send(sample_snapshot()).unwrap();
+
+    // The only thing we may see is auth_failed followed by close — never a
+    // snapshot (nothing with a seq), and no command reaches the engine.
+    while let Some(msg) = next_json(&mut ws).await {
+        assert!(
+            msg["seq"].is_null(),
+            "pre-auth client must never receive a snapshot: {msg}"
+        );
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), cmd_rx.recv())
+            .await
+            .is_err(),
+        "pre-auth command must not reach the engine"
+    );
+}
+
+#[tokio::test]
+async fn silent_client_times_out() {
+    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    let mut ws = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
+    // Say nothing; auth_timeout (300ms in tests) closes us out.
+    let started = Instant::now();
+    while next_json(&mut ws).await.is_some() {}
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn header_preauth_still_works_for_programmatic_clients() {
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    let url = format!("ws://{}/ws/v1", handle.http_addr);
+    let mut request = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+        url.as_str(),
+    )
+    .unwrap();
+    request
+        .headers_mut()
+        .insert("x-protimer-pin", "1234".parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
+    ws.send(Message::Text(r#"{"type":"flash_displays"}"#.into()))
+        .await
+        .unwrap();
+    let (cmd, _) = cmd_rx.recv().await.unwrap();
+    assert!(matches!(cmd, Command::FlashDisplays));
+}
+
+#[tokio::test]
+async fn reconnect_after_failure_can_succeed() {
+    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    // First attempt fails.
+    let mut ws = ws_connect(&handle).await;
+    next_json(&mut ws).await;
+    ws.send(Message::Text(r#"{"type":"authenticate","pin":"0"}"#.into()))
+        .await
+        .unwrap();
+    while next_json(&mut ws).await.is_some() {}
+    // Fresh connection with the right PIN succeeds.
+    let mut ws2 = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws2).await.unwrap()["type"], "auth_required");
+    ws2.send(Message::Text(
+        r#"{"type":"authenticate","pin":"1234"}"#.into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_json(&mut ws2).await.unwrap()["type"], "authenticated");
+}
