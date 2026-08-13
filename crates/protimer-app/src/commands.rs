@@ -33,6 +33,9 @@ pub struct ConfigView {
 pub struct RecoveryInfo {
     pub wall_ms: u64,
     pub downtime_ms: u64,
+    /// False when only the project could be recovered (no runtime checkpoint
+    /// consistent with a loadable project) — cue/clock restore unavailable.
+    pub has_runtime: bool,
 }
 
 fn parse_source(source: &str) -> CommandSource {
@@ -220,9 +223,13 @@ pub fn upload_logo(app: AppHandle, path: PathBuf) -> CmdResult<String> {
 
 #[tauri::command]
 pub fn check_recovery(state: State<AppState>) -> Option<RecoveryInfo> {
-    state.recovery.lock().unwrap().as_ref().map(|r| RecoveryInfo {
-        wall_ms: r.runtime.wall_ms,
-        downtime_ms: wall_ms().saturating_sub(r.runtime.wall_ms),
+    state.recovery.lock().unwrap().as_ref().map(|r| {
+        let stamp = r.runtime.as_ref().map(|rt| rt.wall_ms).unwrap_or(0);
+        RecoveryInfo {
+            wall_ms: stamp,
+            downtime_ms: wall_ms().saturating_sub(stamp),
+            has_runtime: r.runtime.is_some(),
+        }
     })
 }
 
@@ -235,11 +242,6 @@ pub fn accept_recovery(app: AppHandle, include_downtime: bool) -> CmdResult {
         .unwrap()
         .take()
         .ok_or("no recovery pending")?;
-    let downtime = if include_downtime {
-        std::time::Duration::from_millis(wall_ms().saturating_sub(recovery.runtime.wall_ms))
-    } else {
-        std::time::Duration::ZERO
-    };
     *state.assets.lock().unwrap() = recovery.bundle.assets;
     let snapshot = {
         let mut engine = state.engine.lock().unwrap();
@@ -250,7 +252,16 @@ pub fn accept_recovery(app: AppHandle, include_downtime: bool) -> CmdResult {
             },
             now,
         );
-        engine.restore_runtime(&recovery.runtime, downtime);
+        // Runtime restore only when a checkpoint consistent with this exact
+        // project was found; a mismatched pair never restores clocks.
+        if let Some(runtime) = &recovery.runtime {
+            let downtime = if include_downtime {
+                std::time::Duration::from_millis(wall_ms().saturating_sub(runtime.wall_ms))
+            } else {
+                std::time::Duration::ZERO
+            };
+            engine.restore_runtime(runtime, downtime);
+        }
         engine.snapshot(now, wall_ms())
     };
     emit_snapshot(&app, snapshot);

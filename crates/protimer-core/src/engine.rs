@@ -15,6 +15,11 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeState {
     pub current_index: Option<usize>,
+    /// Stable identity of the live cue; preferred over `current_index` on
+    /// restore so rundown edits between checkpoint and recovery can't shift
+    /// the operator onto the wrong segment.
+    #[serde(default)]
+    pub current_segment_id: Option<crate::rundown::SegmentId>,
     pub records: Vec<SegmentRecord>,
     pub timer_accumulated_ms: u64,
     pub timer_adjustment_ms: i64,
@@ -24,6 +29,10 @@ pub struct RuntimeState {
     /// Wall-clock stamp (epoch ms) at export, so recovery can offer to include
     /// the time that passed while the app was down.
     pub wall_ms: u64,
+    /// Monotonic checkpoint generation, paired durably with the project
+    /// autosave it belongs to (see protimer-persist).
+    #[serde(default)]
+    pub generation: u64,
 }
 
 /// The authoritative show state machine. Lives inside one actor task; nothing
@@ -497,6 +506,7 @@ impl Engine {
     pub fn export_runtime(&self, now: Instant, wall_ms: u64) -> RuntimeState {
         RuntimeState {
             current_index: self.current_index,
+            current_segment_id: self.current_segment().map(|s| s.id),
             records: self.records.clone(),
             timer_accumulated_ms: self.timer.elapsed(now).as_millis() as u64,
             timer_adjustment_ms: self.timer.adjustment_ms(),
@@ -504,6 +514,7 @@ impl Engine {
             trt_accumulated_ms: self.trt.elapsed(now).as_millis() as u64,
             trt_was_running: self.trt.is_running(),
             wall_ms,
+            generation: 0, // stamped by the persistence layer
         }
     }
 
@@ -512,9 +523,13 @@ impl Engine {
     /// back PAUSED — the operator resumes deliberately.
     pub fn restore_runtime(&mut self, rs: &RuntimeState, downtime: Duration) {
         let gap = |was_running: bool| if was_running { downtime } else { Duration::ZERO };
+        // Prefer stable segment identity; fall back to the recorded index.
         self.current_index = rs
-            .current_index
-            .filter(|&i| i < self.project.rundown.segments.len());
+            .current_segment_id
+            .and_then(|id| self.project.rundown.index_of(id))
+            .or(rs
+                .current_index
+                .filter(|&i| i < self.project.rundown.segments.len()));
         self.records = rs.records.clone();
         self.timer = SpeakerTimer::restore(
             Duration::from_millis(rs.timer_accumulated_ms) + gap(rs.timer_was_running),

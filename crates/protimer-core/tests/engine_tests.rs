@@ -376,6 +376,33 @@ fn runtime_export_restore_round_trip() {
 }
 
 #[test]
+fn restore_finds_cue_by_id_after_rundown_edit() {
+    // The rundown gained a segment at the front between checkpoint and
+    // recovery; the stable SegmentId must win over the stale index.
+    let (mut e, mut c) = engine();
+    e.apply(Command::JumpToIndex { index: 1 }, c.now()); // live on "Keynote"
+    c.advance(secs(30));
+    let rs = e.export_runtime(c.now(), 0);
+    assert_eq!(rs.current_index, Some(1));
+    assert!(rs.current_segment_id.is_some());
+
+    let mut edited = project_3seg();
+    // Same segments (fresh ids) plus the checkpointed Keynote id re-inserted
+    // at a DIFFERENT position.
+    let keynote_id = rs.current_segment_id.unwrap();
+    let mut keynote = Segment::new("Keynote", secs(1200));
+    keynote.id = keynote_id;
+    edited.rundown.segments.insert(0, keynote);
+
+    let mut e2 = Engine::new(edited);
+    e2.restore_runtime(&rs, Duration::ZERO);
+    let snap = e2.snapshot(c.now(), 0);
+    assert_eq!(snap.cue.index, Some(0), "found by id, not by stale index");
+    assert_eq!(snap.cue.current.unwrap().title, "Keynote");
+    assert_eq!(snap.timer.elapsed_ms, 30_000);
+}
+
+#[test]
 fn next_at_last_segment_is_noop() {
     let (mut e, mut c) = engine();
     e.apply(Command::JumpToIndex { index: 2 }, c.now());

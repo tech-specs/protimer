@@ -54,7 +54,9 @@ export const importCsv = (path: string) => invoke<Rundown>("import_csv_file", { 
 export const exportCsv = (path: string) => invoke<void>("export_csv_file", { path });
 export const uploadLogo = (path: string) => invoke<string>("upload_logo", { path });
 export const checkRecovery = () =>
-  invoke<{ wall_ms: number; downtime_ms: number } | null>("check_recovery");
+  invoke<{ wall_ms: number; downtime_ms: number; has_runtime: boolean } | null>(
+    "check_recovery",
+  );
 export const acceptRecovery = (includeDowntime: boolean) =>
   invoke<void>("accept_recovery", { includeDowntime });
 export const declineRecovery = () => invoke<void>("decline_recovery");

@@ -29,7 +29,11 @@
   let config: ConfigView | null = $state(null);
   let selectedIndex = $state(0);
   let logLines: string[] = $state([]);
-  let recovery: { wall_ms: number; downtime_ms: number } | null = $state(null);
+  let recovery: {
+    wall_ms: number;
+    downtime_ms: number;
+    has_runtime: boolean;
+  } | null = $state(null);
   let lastProjectPath: string | null = $state(null);
   let messageInput: HTMLInputElement | null = $state(null);
   let lastRevs = "";
@@ -216,27 +220,46 @@
     <div class="modal-backdrop">
       <div class="modal">
         <h3>Recover interrupted show?</h3>
-        <p class="muted">
-          ProTimer did not shut down cleanly. A show was in progress
-          (autosaved at {fmtClock(recovery.wall_ms)},
-          {fmtTimer(recovery.downtime_ms)} ago).
-        </p>
+        {#if recovery.has_runtime}
+          <p class="muted">
+            ProTimer did not shut down cleanly. A show was in progress
+            (autosaved at {fmtClock(recovery.wall_ms)},
+            {fmtTimer(recovery.downtime_ms)} ago).
+          </p>
+        {:else}
+          <p class="muted">
+            ProTimer did not shut down cleanly. The show project can be
+            restored, but no consistent timer checkpoint was found — clocks
+            and cue position will start fresh.
+          </p>
+        {/if}
         <div class="row">
-          <button
-            class="primary"
-            onclick={async () => {
-              await acceptRecovery(true);
-              recovery = null;
-              await refetchConfig();
-            }}>Resume + count downtime</button
-          >
-          <button
-            onclick={async () => {
-              await acceptRecovery(false);
-              recovery = null;
-              await refetchConfig();
-            }}>Resume at crash point</button
-          >
+          {#if recovery.has_runtime}
+            <button
+              class="primary"
+              onclick={async () => {
+                await acceptRecovery(true);
+                recovery = null;
+                await refetchConfig();
+              }}>Resume + count downtime</button
+            >
+            <button
+              onclick={async () => {
+                await acceptRecovery(false);
+                recovery = null;
+                await refetchConfig();
+              }}>Resume at crash point</button
+            >
+          {:else}
+            <button
+              class="primary"
+              onclick={async () => {
+                await acceptRecovery(false);
+                recovery = null;
+                await refetchConfig();
+              }}>Restore project</button
+            >
+          {/if}
           <button
             class="danger"
             onclick={async () => {
