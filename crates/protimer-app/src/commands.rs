@@ -104,10 +104,20 @@ pub fn identify_outputs(app: AppHandle) {
     crate::windows::identify_outputs(&app);
 }
 
+/// Surfaced from webview error handlers so display-page failures are
+/// visible in the app's stderr/log instead of dying silently on a monitor.
+#[tauri::command]
+pub fn frontend_log(window_id: String, message: String) {
+    eprintln!("[webview {window_id}] {message}");
+}
+
 #[tauri::command]
 pub fn display_ready(app: AppHandle, window_id: String) {
     if let Some(window) = app.get_webview_window(&window_id) {
         let _ = window.show();
+        // Raise above the operator window; on real rigs the display sits on
+        // another monitor, so this never hides the console.
+        let _ = window.set_focus();
     }
 }
 

@@ -49,6 +49,40 @@ pub fn lan_status(state: tauri::State<AppState>) -> LanStatus {
     }
 }
 
+/// Headless/rack auto-start: `PROTIMER_LAN_PORT=4590 [PROTIMER_OSC_PORT=4591]
+/// [PROTIMER_LAN_PIN=1234]` starts the LAN server at launch — for show
+/// machines that must always expose control without operator interaction.
+pub fn autostart_from_env(app: &AppHandle) {
+    let Some(http_port) = std::env::var("PROTIMER_LAN_PORT")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+    else {
+        return;
+    };
+    let osc_port = std::env::var("PROTIMER_OSC_PORT")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok());
+    let pin = std::env::var("PROTIMER_LAN_PIN").ok();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match start_lan_server(app.clone(), http_port, osc_port.is_some(), osc_port.unwrap_or(4591), pin)
+            .await
+        {
+            Ok(status) => {
+                use tauri::Emitter;
+                let _ = app.emit(
+                    "show-log",
+                    format!(
+                        "LAN server auto-started on port {} (env)",
+                        status.http_port.unwrap_or(http_port)
+                    ),
+                );
+            }
+            Err(e) => eprintln!("PROTIMER_LAN_PORT auto-start failed: {e}"),
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn start_lan_server(
     app: AppHandle,

@@ -189,6 +189,28 @@ pub fn identify_outputs(app: &AppHandle) {
     }
 }
 
+/// Kiosk/show-machine auto-open: `PROTIMER_AUTO_OPEN=1` opens every
+/// configured output at launch, so a rebooted rack machine comes back
+/// showing its displays without operator interaction.
+pub fn autoopen_from_env(app: AppHandle) {
+    if std::env::var("PROTIMER_AUTO_OPEN").map(|v| v == "1").unwrap_or(false) {
+        tauri::async_runtime::spawn(async move {
+            // Give the webview + engine a moment to settle.
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let outputs = {
+                let state = app.state::<AppState>();
+                let engine = state.engine.lock().unwrap();
+                engine.project().outputs.clone()
+            };
+            for output in outputs {
+                if let Err(e) = open_output(&app, &output.window_id, None) {
+                    eprintln!("auto-open {} failed: {e}", output.window_id);
+                }
+            }
+        });
+    }
+}
+
 /// No reliable cross-platform hotplug event exists; poll every 2 s and let
 /// the operator UI react. Never crash, never steal the operator screen.
 pub fn spawn_monitor_watch(app: AppHandle) {

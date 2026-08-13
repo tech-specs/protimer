@@ -80,12 +80,14 @@
     };
   });
 
-  // Reveal the window only after the first real frame is on screen —
-  // no white flash on a confidence monitor, ever.
+  // Reveal the window only after real content is in the DOM — no white
+  // flash on a confidence monitor. Svelte effects run post-DOM-update, and
+  // rAF must NOT be used here: hidden windows never fire animation frames
+  // (WebKit suspends them), which would deadlock the reveal handshake.
   $effect(() => {
     if (layout && snapshot && !ready) {
       ready = true;
-      requestAnimationFrame(() => displayReady(windowId));
+      displayReady(windowId);
     }
   });
 </script>
