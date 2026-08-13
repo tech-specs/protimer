@@ -16,14 +16,6 @@ pub struct ProjectBundle {
     pub assets: Assets,
 }
 
-/// Shadow of `Project` written to `project.json` with layouts split out into
-/// their own zip entries for inspectability.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct ProjectManifest {
-    #[serde(flatten)]
-    project: Project,
-}
-
 pub fn save_project(path: &Path, bundle: &ProjectBundle) -> Result<(), PersistError> {
     let tmp = path.with_extension("ptshow.tmp");
     {
