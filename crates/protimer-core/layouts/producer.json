@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "id": "builtin.producer",
+  "name": "Producer — TRT + Schedule",
+  "canvas": { "w": 1920, "h": 1080 },
+  "components": [
+    {
+      "id": "clock-label",
+      "kind": "label",
+      "rect": { "x": 1310, "y": 40, "w": 550, "h": 50 },
+      "style": { "color": "$muted", "fontFamily": "$main", "align": "center" },
+      "props": { "text": "TIME OF DAY" }
+    },
+    {
+      "id": "clock",
+      "kind": "clock",
+      "rect": { "x": 1310, "y": 90, "w": 550, "h": 150 },
+      "style": { "color": "$fg", "fontFamily": "$mono", "align": "center" },
+      "props": { "seconds": true }
+    },
+    {
+      "id": "timer-label",
+      "kind": "label",
+      "rect": { "x": 60, "y": 40, "w": 1180, "h": 50 },
+      "style": { "color": "$muted", "fontFamily": "$main", "align": "center" },
+      "props": { "text": "SPEAKER" }
+    },
+    {
+      "id": "timer",
+      "kind": "speaker_timer",
+      "rect": { "x": 60, "y": 90, "w": 1180, "h": 420 },
+      "style": { "color": "$timer.auto", "fontFamily": "$mono", "fontWeight": 700, "align": "center" },
+      "props": { "showSign": true, "flashOnOvertime": true, "format": "auto" }
+    },
+    {
+      "id": "trt-label",
+      "kind": "label",
+      "rect": { "x": 60, "y": 560, "w": 560, "h": 50 },
+      "style": { "color": "$muted", "fontFamily": "$main", "align": "center" },
+      "props": { "text": "TRT" }
+    },
+    {
+      "id": "trt",
+      "kind": "trt",
+      "rect": { "x": 60, "y": 610, "w": 560, "h": 180 },
+      "style": { "color": "$accent", "fontFamily": "$mono", "align": "center" },
+      "props": {}
+    },
+    {
+      "id": "diff-label",
+      "kind": "label",
+      "rect": { "x": 680, "y": 560, "w": 560, "h": 50 },
+      "style": { "color": "$muted", "fontFamily": "$main", "align": "center" },
+      "props": { "text": "SCHEDULE" }
+    },
+    {
+      "id": "diff",
+      "kind": "diff",
+      "rect": { "x": 680, "y": 610, "w": 560, "h": 180 },
+      "style": { "fontFamily": "$mono", "align": "center" },
+      "props": { "aheadColor": "$green", "behindColor": "$red" }
+    },
+    {
+      "id": "trt-countdown",
+      "kind": "clock",
+      "rect": { "x": 1310, "y": 300, "w": 550, "h": 100 },
+      "style": { "color": "$muted", "fontFamily": "$mono", "align": "center" },
+      "props": { "seconds": false }
+    },
+    {
+      "id": "nextup-label",
+      "kind": "label",
+      "rect": { "x": 60, "y": 850, "w": 1800, "h": 50 },
+      "style": { "color": "$muted", "fontFamily": "$main", "align": "left" },
+      "props": { "text": "NEXT UP" }
+    },
+    {
+      "id": "nextup",
+      "kind": "next_up",
+      "rect": { "x": 60, "y": 900, "w": 1800, "h": 120 },
+      "style": { "color": "$fg", "fontFamily": "$main", "align": "left" },
+      "props": { "showPlanned": true }
+    },
+    {
+      "id": "message",
+      "kind": "message",
+      "rect": { "x": 1310, "y": 450, "w": 550, "h": 340 },
+      "style": { "color": "$message.fg", "background": "$message.bg", "fontFamily": "$main", "align": "center" },
+      "props": {}
+    }
+  ]
+}

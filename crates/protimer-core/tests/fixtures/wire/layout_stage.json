@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "id": "builtin.stage",
+  "name": "Stage — Big Countdown",
+  "canvas": {
+    "w": 1920.0,
+    "h": 1080.0
+  },
+  "components": [
+    {
+      "id": "logo",
+      "kind": "logo",
+      "rect": {
+        "x": 60.0,
+        "y": 40.0,
+        "w": 260.0,
+        "h": 130.0
+      },
+      "style": {},
+      "props": {
+        "assetId": "logo-main",
+        "fit": "contain"
+      }
+    },
+    {
+      "id": "presenter",
+      "kind": "presenter",
+      "rect": {
+        "x": 360.0,
+        "y": 50.0,
+        "w": 1200.0,
+        "h": 110.0
+      },
+      "style": {
+        "color": "$fg",
+        "fontFamily": "$main",
+        "align": "center"
+      },
+      "props": {}
+    },
+    {
+      "id": "timer",
+      "kind": "speaker_timer",
+      "rect": {
+        "x": 120.0,
+        "y": 220.0,
+        "w": 1680.0,
+        "h": 540.0
+      },
+      "style": {
+        "color": "$timer.auto",
+        "fontFamily": "$mono",
+        "fontWeight": 700,
+        "align": "center"
+      },
+      "props": {
+        "flashOnOvertime": true,
+        "format": "auto",
+        "showSign": true
+      }
+    },
+    {
+      "id": "progress",
+      "kind": "progress_bar",
+      "rect": {
+        "x": 160.0,
+        "y": 800.0,
+        "w": 1600.0,
+        "h": 20.0
+      },
+      "style": {
+        "color": "$timer.auto",
+        "background": "#222222"
+      },
+      "props": {}
+    },
+    {
+      "id": "message",
+      "kind": "message",
+      "rect": {
+        "x": 60.0,
+        "y": 856.0,
+        "w": 1800.0,
+        "h": 180.0
+      },
+      "style": {
+        "color": "$message.fg",
+        "background": "$message.bg",
+        "fontFamily": "$main",
+        "fontWeight": 700,
+        "align": "center"
+      },
+      "props": {}
+    }
+  ]
+}

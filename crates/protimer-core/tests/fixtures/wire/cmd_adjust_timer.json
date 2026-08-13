@@ -1,0 +1,4 @@
+{
+  "type": "adjust_timer",
+  "delta_ms": -60000
+}

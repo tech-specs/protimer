@@ -1,0 +1,83 @@
+use crate::rundown::SegmentId;
+use crate::timer::TrtMode;
+use serde::{Deserialize, Serialize};
+
+/// Countdown color state, computed engine-side so every display agrees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Idle,
+    Green,
+    Amber,
+    Red,
+    Overtime,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimerView {
+    /// Signed; negative = overtime. Includes operator adjustments.
+    pub remaining_ms: i64,
+    pub elapsed_ms: u64,
+    pub allotted_ms: u64,
+    pub adjustment_ms: i64,
+    pub running: bool,
+    pub phase: Phase,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrtView {
+    pub elapsed_ms: u64,
+    /// Present only in countdown mode; signed, negative = over.
+    pub remaining_ms: Option<i64>,
+    #[serde(flatten)]
+    pub mode: TrtMode,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CueInfo {
+    pub id: SegmentId,
+    pub title: String,
+    pub presenter: String,
+    pub notes: String,
+    pub planned_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CueView {
+    pub index: Option<usize>,
+    pub total: usize,
+    pub current: Option<CueInfo>,
+    pub next: Option<CueInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MessageView {
+    pub text: String,
+    pub flash: bool,
+    /// Milliseconds until auto-clear, if set.
+    pub expires_in_ms: Option<u64>,
+}
+
+/// The single wire format every renderer consumes — Tauri windows and LAN
+/// WebSocket clients alike. ~300-600 bytes of JSON, pushed at up to 10 Hz.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StateSnapshot {
+    /// Monotonic sequence number; clients drop stale frames.
+    pub seq: u64,
+    pub timer: TimerView,
+    pub trt: TrtView,
+    /// Schedule diff: positive = behind, negative = ahead.
+    pub diff_ms: i64,
+    /// Wall clock, epoch ms — clients format time-of-day locally.
+    pub clock_ms: u64,
+    pub cue: CueView,
+    pub message: Option<MessageView>,
+    pub blackout: bool,
+    /// Increments on FlashDisplays; clients animate on change.
+    pub flash_seq: u64,
+    /// Bumps signal clients to refetch config (layouts/theme are pulled,
+    /// not pushed at 10 Hz).
+    pub theme_rev: u32,
+    pub layout_rev: u32,
+}
