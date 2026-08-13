@@ -1,0 +1,339 @@
+<script lang="ts">
+  import {
+    acceptRecovery,
+    checkRecovery,
+    declineRecovery,
+    dispatch,
+    exportCsv,
+    getConfig,
+    getSnapshot,
+    importCsv,
+    loadProject,
+    onShowLog,
+    onSnapshot,
+    saveProject,
+  } from "../lib/ipc";
+  import { fmtClock, fmtTimer } from "../lib/format";
+  import type { ConfigView, StateSnapshot } from "../lib/types";
+  import { resolveKey } from "./keymap";
+  import RundownPanel from "./RundownPanel.svelte";
+  import TransportPanel from "./TransportPanel.svelte";
+  import MessagePanel from "./MessagePanel.svelte";
+  import OutputsPanel from "./OutputsPanel.svelte";
+  import SettingsPanel from "./SettingsPanel.svelte";
+  import LanPanel from "./LanPanel.svelte";
+  import { open, save } from "@tauri-apps/plugin-dialog";
+
+  let snapshot: StateSnapshot | null = $state(null);
+  let config: ConfigView | null = $state(null);
+  let selectedIndex = $state(0);
+  let logLines: string[] = $state([]);
+  let recovery: { wall_ms: number; downtime_ms: number } | null = $state(null);
+  let lastProjectPath: string | null = $state(null);
+  let messageInput: HTMLInputElement | null = $state(null);
+  let lastRevs = "";
+
+  async function refetchConfig() {
+    config = await getConfig();
+  }
+
+  $effect(() => {
+    (async () => {
+      await refetchConfig();
+      snapshot = await getSnapshot();
+      recovery = await checkRecovery();
+    })();
+    const unsubs = [
+      onSnapshot((snap) => {
+        snapshot = snap;
+        const revs = `${snap.theme_rev}:${snap.layout_rev}`;
+        if (revs !== lastRevs) {
+          lastRevs = revs;
+          refetchConfig();
+        }
+      }),
+      onShowLog((line) => {
+        logLines = [...logLines.slice(-199), line];
+      }),
+    ];
+    window.addEventListener("keydown", onKey);
+    return () => {
+      unsubs.forEach((p) => p.then((un) => un()));
+      window.removeEventListener("keydown", onKey);
+    };
+  });
+
+  function onKey(e: KeyboardEvent) {
+    const resolved = resolveKey(e);
+    if (!resolved) return;
+    e.preventDefault();
+    if (resolved.kind === "command") {
+      dispatch(resolved.cmd, "keyboard");
+      return;
+    }
+    const total = config?.settings ? (snapshot?.cue.total ?? 0) : 0;
+    switch (resolved.action) {
+      case "blackout-toggle":
+        dispatch({ type: "blackout", on: !snapshot?.blackout }, "keyboard");
+        break;
+      case "focus-message":
+        messageInput?.focus();
+        break;
+      case "select-up":
+        selectedIndex = Math.max(0, selectedIndex - 1);
+        break;
+      case "select-down":
+        selectedIndex = Math.min(Math.max(total - 1, 0), selectedIndex + 1);
+        break;
+      case "jump-selected":
+        dispatch({ type: "jump_to_index", index: selectedIndex }, "keyboard");
+        break;
+      case "save":
+        doSave();
+        break;
+      case "clear-or-blur":
+        if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+          document.activeElement.blur();
+        } else {
+          dispatch({ type: "clear_message" }, "keyboard");
+        }
+        break;
+      default: {
+        const m = /^preset-(\d)$/.exec(resolved.action);
+        if (m && config) {
+          const preset = config.settings.message_presets[Number(m[1]) - 1];
+          if (preset) {
+            dispatch(
+              {
+                type: "set_message",
+                text: preset.text,
+                flash: preset.flash,
+                auto_clear_ms: preset.auto_clear_ms,
+              },
+              "keyboard",
+            );
+          }
+        }
+      }
+    }
+  }
+
+  async function doSave() {
+    const path =
+      lastProjectPath ??
+      (await save({
+        defaultPath: "show.ptshow",
+        filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+      }));
+    if (!path) return;
+    lastProjectPath = path;
+    await saveProject(path);
+  }
+
+  async function doSaveAs() {
+    const path = await save({
+      defaultPath: lastProjectPath ?? "show.ptshow",
+      filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+    });
+    if (!path) return;
+    lastProjectPath = path;
+    await saveProject(path);
+  }
+
+  async function doOpen() {
+    const path = await open({
+      multiple: false,
+      filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+    });
+    if (typeof path !== "string") return;
+    lastProjectPath = path;
+    await loadProject(path);
+    await refetchConfig();
+  }
+
+  async function doImportCsv() {
+    const path = await open({
+      multiple: false,
+      filters: [{ name: "CSV", extensions: ["csv"] }],
+    });
+    if (typeof path !== "string") return;
+    await importCsv(path);
+  }
+
+  async function doExportCsv() {
+    const path = await save({
+      defaultPath: "rundown.csv",
+      filters: [{ name: "CSV", extensions: ["csv"] }],
+    });
+    if (!path) return;
+    await exportCsv(path);
+  }
+</script>
+
+{#if snapshot && config}
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <span class="logo-dot"></span>
+        <strong>ProTimer</strong>
+        <span class="muted show-name">{config.meta.name || "Untitled Show"}</span>
+      </div>
+      <div class="row">
+        <button onclick={doOpen}>Open…</button>
+        <button onclick={doSave}>Save</button>
+        <button onclick={doSaveAs}>Save As…</button>
+        <button onclick={doImportCsv}>Import CSV…</button>
+        <button onclick={doExportCsv}>Export CSV…</button>
+      </div>
+      <div class="clock mono">{fmtClock(snapshot.clock_ms)}</div>
+    </header>
+
+    <main>
+      <RundownPanel {snapshot} bind:selectedIndex />
+      <div class="center">
+        <TransportPanel {snapshot} />
+        <MessagePanel {snapshot} settings={config.settings} bind:messageInput />
+      </div>
+      <div class="right">
+        <OutputsPanel {config} />
+        <SettingsPanel {config} />
+        <LanPanel />
+        <div class="panel log-panel">
+          <h2>Activity</h2>
+          <div class="log mono">
+            {#each logLines.slice().reverse() as line}
+              <div>{line}</div>
+            {/each}
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  {#if recovery}
+    <div class="modal-backdrop">
+      <div class="modal">
+        <h3>Recover interrupted show?</h3>
+        <p class="muted">
+          ProTimer did not shut down cleanly. A show was in progress
+          (autosaved at {fmtClock(recovery.wall_ms)},
+          {fmtTimer(recovery.downtime_ms)} ago).
+        </p>
+        <div class="row">
+          <button
+            class="primary"
+            onclick={async () => {
+              await acceptRecovery(true);
+              recovery = null;
+              await refetchConfig();
+            }}>Resume + count downtime</button
+          >
+          <button
+            onclick={async () => {
+              await acceptRecovery(false);
+              recovery = null;
+              await refetchConfig();
+            }}>Resume at crash point</button
+          >
+          <button
+            class="danger"
+            onclick={async () => {
+              await declineRecovery();
+              recovery = null;
+            }}>Discard</button
+          >
+        </div>
+      </div>
+    </div>
+  {/if}
+{:else}
+  <div class="loading muted">Starting engine…</div>
+{/if}
+
+<style>
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+  }
+  .logo-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .show-name {
+    margin-left: 8px;
+  }
+  .clock {
+    font-size: 22px;
+    font-weight: 600;
+  }
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 380px 1fr 340px;
+    gap: 10px;
+    padding: 10px;
+    min-height: 0;
+  }
+  .center,
+  .right {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .log-panel {
+    flex: 1;
+  }
+  .log {
+    overflow-y: auto;
+    font-size: 11px;
+    color: var(--fg-muted);
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .loading {
+    display: flex;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    max-width: 480px;
+  }
+  .modal h3 {
+    margin-top: 0;
+  }
+</style>

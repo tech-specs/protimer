@@ -29,7 +29,7 @@ pub enum ComponentKind {
 /// Visual style. Color values are either literals ("#00ff88") or theme token
 /// refs ("$green"). The special value "$timer.auto" resolves per engine phase.
 /// Unknown fields round-trip so newer projects survive older builds.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Style {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,7 +49,7 @@ pub struct Style {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComponentInstance {
     pub id: String,
     pub kind: ComponentKind,
@@ -73,7 +73,7 @@ impl Default for CanvasSize {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     #[serde(default = "default_schema")]
     pub schema: u32,

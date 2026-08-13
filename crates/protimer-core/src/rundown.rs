@@ -33,7 +33,7 @@ impl Default for Thresholds {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Segment {
     pub id: SegmentId,
     pub title: String,
@@ -62,7 +62,7 @@ impl Segment {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rundown {
     pub segments: Vec<Segment>,
 }
@@ -82,7 +82,7 @@ impl Rundown {
 }
 
 /// Actual elapsed time recorded for a segment the operator has advanced past.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SegmentRecord {
     pub segment_id: SegmentId,
     #[serde(with = "crate::ms")]

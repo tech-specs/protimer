@@ -3,7 +3,7 @@ use std::time::Instant;
 
 /// A message currently shown on displays. Expiry is anchored to the monotonic
 /// clock at set time; the engine clears it on tick.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DisplayMessage {
     pub text: String,
     pub flash: bool,
@@ -11,7 +11,7 @@ pub struct DisplayMessage {
 }
 
 /// Operator-configurable preset message (bound to keys 1-9).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MessagePreset {
     pub text: String,
     #[serde(default)]

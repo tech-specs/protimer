@@ -4,7 +4,7 @@ use crate::rundown::{Rundown, Thresholds};
 use crate::timer::TrtMode;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectMeta {
     #[serde(default)]
     pub name: String,
@@ -26,7 +26,7 @@ pub struct MonitorRef {
 }
 
 /// One fullscreen output window and the layout it renders.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutputConfig {
     /// Stable window id, e.g. "display-1".
     pub window_id: String,
@@ -35,7 +35,7 @@ pub struct OutputConfig {
     pub layout_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub default_thresholds: Thresholds,
@@ -65,7 +65,7 @@ impl Default for Settings {
 
 /// The complete show document (excluding binary assets, which travel in the
 /// `.ptshow` container and live in the app layer for `ptasset://` serving).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     #[serde(default = "default_schema")]
     pub schema: u32,

@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Operator console and display output windows","local":true,"windows":["operator","display-*"],"permissions":["core:default","dialog:default"]}}

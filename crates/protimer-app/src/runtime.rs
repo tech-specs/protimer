@@ -1,0 +1,167 @@
+//! The engine heartbeat: a 10 Hz tick task that owns snapshot broadcasting.
+//!
+//! Displays never own time — they render pushed snapshots. A running timer
+//! changes every tick; an idle show only re-emits when the wall-clock second
+//! flips or state actually changed, so quiet shows cost nothing.
+
+use crate::state::{wall_ms, AppState};
+use protimer_core::{Command, CommandSource, Event, StateSnapshot};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Apply a command through the one funnel every control surface uses.
+/// Emits the resulting events to the operator log and pushes a fresh
+/// snapshot immediately so button presses feel instant.
+pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) {
+    let state = app.state::<AppState>();
+    let now = Instant::now();
+    let (events, snapshot) = {
+        let mut engine = state.engine.lock().unwrap();
+        let events = engine.apply(cmd, now);
+        (events, engine.snapshot(now, wall_ms()))
+    };
+    state.dirty.store(true, Ordering::Relaxed);
+    for event in &events {
+        log_event(app, event, source);
+    }
+    emit_snapshot(app, snapshot);
+}
+
+pub fn emit_snapshot(app: &AppHandle, snapshot: StateSnapshot) {
+    let state = app.state::<AppState>();
+    *state.last_emitted.lock().unwrap() = Some(snapshot.clone());
+    // Same stream for LAN WebSocket clients (no receivers -> cheap no-op).
+    let _ = state.snap_tx.send(snapshot.clone());
+    let _ = app.emit("snapshot", &snapshot);
+}
+
+fn log_event(app: &AppHandle, event: &Event, source: CommandSource) {
+    let stamp = {
+        let ms = wall_ms();
+        let secs = (ms / 1000) % 86_400;
+        format!(
+            "{:02}:{:02}:{:02}",
+            secs / 3600,
+            (secs % 3600) / 60,
+            secs % 60
+        )
+    };
+    let source = match source {
+        CommandSource::OperatorUi => "ui",
+        CommandSource::Keyboard => "key",
+        CommandSource::HttpApi => "http",
+        CommandSource::WebSocket => "ws",
+        CommandSource::Osc => "osc",
+        CommandSource::System => "sys",
+    };
+    let line = format!("{stamp} [{source}] {}", describe(event));
+    let _ = app.emit("show-log", &line);
+}
+
+fn describe(event: &Event) -> String {
+    use Event::*;
+    match event {
+        TimerStarted => "timer started".into(),
+        TimerPaused => "timer paused".into(),
+        TimerReset => "timer reset".into(),
+        TimerAdjusted { delta_ms } => format!("timer adjusted {:+}s", delta_ms / 1000),
+        PhaseChanged { phase } => format!("phase -> {phase:?}").to_lowercase(),
+        CueChanged { index } => match index {
+            Some(i) => format!("cue -> {}", i + 1),
+            None => "cue cleared".into(),
+        },
+        TrtStarted => "TRT started".into(),
+        TrtPaused => "TRT paused".into(),
+        TrtReset => "TRT reset".into(),
+        MessageSet { text } => format!("message: {text}"),
+        MessageCleared => "message cleared".into(),
+        BlackoutChanged { on } => format!("blackout {}", if *on { "ON" } else { "off" }),
+        Flash => "displays flashed".into(),
+        RundownChanged => "rundown edited".into(),
+        ThemeChanged => "theme changed".into(),
+        LayoutsChanged => "layouts changed".into(),
+        OutputsChanged => "outputs changed".into(),
+        ProjectLoaded => "project loaded".into(),
+    }
+}
+
+/// True when a fresh snapshot deserves an emit: any display-relevant change,
+/// with clock compared at second granularity.
+fn worth_emitting(prev: &StateSnapshot, next: &StateSnapshot) -> bool {
+    prev.timer != next.timer
+        || prev.trt != next.trt
+        || prev.diff_ms != next.diff_ms
+        || prev.cue != next.cue
+        || prev.message != next.message
+        || prev.blackout != next.blackout
+        || prev.flash_seq != next.flash_seq
+        || prev.theme_rev != next.theme_rev
+        || prev.layout_rev != next.layout_rev
+        || prev.clock_ms / 1000 != next.clock_ms / 1000
+}
+
+pub fn spawn_tick_task(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let state = app.state::<AppState>();
+            let now = Instant::now();
+            let (events, snapshot, should_emit) = {
+                let mut engine = state.engine.lock().unwrap();
+                let events = engine.tick(now);
+                let snapshot = engine.snapshot(now, wall_ms());
+                let should_emit = {
+                    let last = state.last_emitted.lock().unwrap();
+                    match last.as_ref() {
+                        Some(prev) => worth_emitting(prev, &snapshot),
+                        None => true,
+                    }
+                };
+                (events, snapshot, should_emit)
+            };
+            for event in &events {
+                log_event(&app, event, CommandSource::System);
+            }
+            if should_emit {
+                emit_snapshot(&app, snapshot);
+            }
+        }
+    });
+}
+
+/// Debounced autosave: every few seconds, if anything changed, write the
+/// project container + runtime position to the app-data autosave directory.
+pub fn spawn_autosave_task(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            let state = app.state::<AppState>();
+            if !state.dirty.swap(false, Ordering::Relaxed) {
+                continue;
+            }
+            let (bundle, runtime) = {
+                let engine = state.engine.lock().unwrap();
+                let assets = state.assets.lock().unwrap();
+                (
+                    protimer_persist::ProjectBundle {
+                        project: engine.project().clone(),
+                        assets: assets.clone(),
+                    },
+                    engine.export_runtime(Instant::now(), wall_ms()),
+                )
+            };
+            let dir = state.autosave_dir.clone();
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                protimer_persist::save_autosave(&dir, &bundle, &runtime)
+            })
+            .await;
+            if let Ok(Err(e)) = result {
+                let _ = app.emit("show-log", &format!("autosave failed: {e}"));
+            }
+        }
+    });
+}

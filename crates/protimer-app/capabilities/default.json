@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Operator console and display output windows",
+  "windows": ["operator", "display-*"],
+  "permissions": [
+    "core:default",
+    "dialog:default"
+  ]
+}

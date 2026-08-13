@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// THE control surface. Operator UI, keyboard, HTTP, WebSocket, and OSC all
 /// serialize into this enum and converge on one mpsc into the engine actor.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     // Speaker timer transport

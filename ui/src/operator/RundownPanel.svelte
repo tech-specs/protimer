@@ -1,0 +1,222 @@
+<script lang="ts">
+  import { dispatch } from "../lib/ipc";
+  import { fmtDuration, parseDuration } from "../lib/format";
+  import type { Segment, StateSnapshot } from "../lib/types";
+  import { invoke } from "@tauri-apps/api/core";
+
+  let {
+    snapshot,
+    selectedIndex = $bindable(0),
+  }: { snapshot: StateSnapshot; selectedIndex: number } = $props();
+
+  // The rundown itself isn't in the 10 Hz snapshot (it can be large);
+  // fetch it and refresh whenever the cue view changes shape.
+  let segments: Segment[] = $state([]);
+  let editing: Segment | null = $state(null);
+  let editTitle = $state("");
+  let editPresenter = $state("");
+  let editDuration = $state("");
+  let editNotes = $state("");
+
+  let lastRundownKey = "";
+  $effect(() => {
+    const key = `${snapshot.cue.total}:${snapshot.seq >> 5}`;
+    if (key !== lastRundownKey) {
+      lastRundownKey = key;
+      invoke<{ segments: Segment[] }>("get_rundown").then((r) => {
+        segments = r.segments;
+      });
+    }
+  });
+
+  function startEdit(seg: Segment | null) {
+    editing = seg ?? {
+      id: crypto.randomUUID(),
+      title: "",
+      presenter: "",
+      planned: 600000,
+      notes: "",
+      thresholds: null,
+    };
+    editTitle = editing.title;
+    editPresenter = editing.presenter;
+    editDuration = seg ? fmtDuration(editing.planned) : "10:00";
+    editNotes = editing.notes;
+  }
+
+  function commitEdit() {
+    if (!editing || !editTitle.trim()) return;
+    const planned = parseDuration(editDuration) ?? editing.planned;
+    const isNew = !segments.some((s) => s.id === editing!.id);
+    dispatch({
+      type: "upsert_segment",
+      segment: {
+        ...editing,
+        title: editTitle.trim(),
+        presenter: editPresenter.trim(),
+        planned,
+        notes: editNotes.trim(),
+      },
+      at: isNew ? null : undefined,
+    });
+    editing = null;
+  }
+
+  function move(seg: Segment, delta: number) {
+    const from = segments.findIndex((s) => s.id === seg.id);
+    const to = from + delta;
+    if (to < 0 || to >= segments.length) return;
+    dispatch({ type: "move_segment", id: seg.id, to });
+  }
+
+  const totalPlanned = $derived(segments.reduce((a, s) => a + s.planned, 0));
+</script>
+
+<div class="panel rundown">
+  <h2>Rundown</h2>
+  <div class="list">
+    {#each segments as seg, i (seg.id)}
+      <div
+        class="seg"
+        class:selected={i === selectedIndex}
+        class:current={snapshot.cue.index === i}
+        role="button"
+        tabindex="0"
+        onclick={() => (selectedIndex = i)}
+        ondblclick={() => dispatch({ type: "jump_to_index", index: i })}
+        onkeydown={(e) => e.key === "Enter" && (selectedIndex = i)}
+      >
+        <span class="num mono">{i + 1}</span>
+        <span class="titles">
+          <span class="title">{seg.title}</span>
+          {#if seg.presenter}<span class="muted presenter">{seg.presenter}</span>{/if}
+        </span>
+        <span class="mono planned">{fmtDuration(seg.planned)}</span>
+        <span class="state">
+          {#if snapshot.cue.index === i}▶{/if}
+        </span>
+      </div>
+    {/each}
+    {#if segments.length === 0}
+      <div class="muted empty">No segments yet — add one below or import a CSV.</div>
+    {/if}
+  </div>
+
+  <div class="row total">
+    <span class="muted">Total planned</span>
+    <span class="mono">{fmtDuration(totalPlanned)}</span>
+  </div>
+
+  {#if editing}
+    <div class="edit-form">
+      <input placeholder="Title" bind:value={editTitle} />
+      <input placeholder="Presenter" bind:value={editPresenter} />
+      <input placeholder="Duration (10:00, 45, 1h30m)" bind:value={editDuration} />
+      <input placeholder="Notes" bind:value={editNotes} />
+      <div class="row">
+        <button class="primary" onclick={commitEdit}>Apply</button>
+        <button onclick={() => (editing = null)}>Cancel</button>
+      </div>
+    </div>
+  {:else}
+    <div class="row">
+      <button class="primary" onclick={() => startEdit(null)}>+ Add</button>
+      <button
+        disabled={!segments[selectedIndex]}
+        onclick={() => startEdit(segments[selectedIndex])}>Edit</button
+      >
+      <button
+        disabled={!segments[selectedIndex]}
+        onclick={() => move(segments[selectedIndex], -1)}>↑</button
+      >
+      <button
+        disabled={!segments[selectedIndex]}
+        onclick={() => move(segments[selectedIndex], 1)}>↓</button
+      >
+      <button
+        class="danger"
+        disabled={!segments[selectedIndex]}
+        onclick={() =>
+          dispatch({ type: "remove_segment", id: segments[selectedIndex].id })}
+        >Delete</button
+      >
+      <button
+        disabled={!segments[selectedIndex]}
+        onclick={() => dispatch({ type: "jump_to_index", index: selectedIndex })}
+        >GO</button
+      >
+    </div>
+  {/if}
+</div>
+
+<style>
+  .rundown {
+    min-height: 0;
+  }
+  .list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-height: 0;
+  }
+  .seg {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .seg:hover {
+    background: var(--bg-inset);
+  }
+  .seg.selected {
+    border-color: var(--accent);
+  }
+  .seg.current {
+    background: #10314f;
+  }
+  .num {
+    color: var(--fg-muted);
+    width: 20px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+  .titles {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .presenter {
+    font-size: 12px;
+  }
+  .state {
+    width: 16px;
+    color: var(--green);
+  }
+  .empty {
+    padding: 16px;
+    text-align: center;
+  }
+  .total {
+    justify-content: space-between;
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+  }
+  .edit-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+</style>
