@@ -17,6 +17,7 @@ export default defineConfig({
       input: {
         operator: resolve(__dirname, "operator.html"),
         display: resolve(__dirname, "display.html"),
+        editor: resolve(__dirname, "editor.html"),
       },
     },
   },

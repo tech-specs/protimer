@@ -112,6 +112,26 @@ pub fn frontend_log(window_id: String, message: String) {
 }
 
 #[tauri::command]
+pub fn open_editor(app: AppHandle) -> CmdResult {
+    if let Some(existing) = app.get_webview_window("editor") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "editor",
+        tauri::WebviewUrl::App("editor.html".into()),
+    )
+    .title("ProTimer — Layout Editor")
+    .inner_size(1280.0, 800.0)
+    .min_inner_size(1000.0, 640.0)
+    .build()
+    .map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn display_ready(app: AppHandle, window_id: String) {
     if let Some(window) = app.get_webview_window(&window_id) {
         let _ = window.show();

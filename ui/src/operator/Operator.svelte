@@ -23,6 +23,7 @@
   import SettingsPanel from "./SettingsPanel.svelte";
   import LanPanel from "./LanPanel.svelte";
   import { open, save } from "@tauri-apps/plugin-dialog";
+  import { invoke } from "@tauri-apps/api/core";
 
   let snapshot: StateSnapshot | null = $state(null);
   let config: ConfigView | null = $state(null);
@@ -184,6 +185,7 @@
         <button onclick={doSaveAs}>Save As…</button>
         <button onclick={doImportCsv}>Import CSV…</button>
         <button onclick={doExportCsv}>Export CSV…</button>
+        <button onclick={() => invoke("open_editor")}>Layout Editor</button>
       </div>
       <div class="clock mono">{fmtClock(snapshot.clock_ms)}</div>
     </header>

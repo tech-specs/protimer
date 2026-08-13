@@ -35,9 +35,21 @@ in lockstep and paused timers can never drift.
   output windows
 - **Keyboard-first operation** — Space start/pause, ←/→ cues, ± adjust,
   B blackout, F flash, M message, 1–9 presets, Ctrl/Cmd+S save
+- **WYSIWYG layout editor** — drag/resize/snap components on the 1920×1080
+  canvas with a live preview fed by the running show; duplicate a built-in
+  or start blank, style with theme tokens, save and assign to any output
+- **LAN remote + OSC** — off by default; when enabled, serves a
+  self-contained browser remote (phone/tablet on the venue AP), a REST/WS
+  API, and a Bitfocus-Companion-friendly OSC surface
+  (`/protimer/timer/start`, `/protimer/cue/next`, `/protimer/message/set` …)
+  on ports 4590/4591. Optional PIN; every remote command is attributed by
+  source in the operator activity log.
+- **Headless/rack options** — `PROTIMER_LAN_PORT` / `PROTIMER_OSC_PORT` /
+  `PROTIMER_LAN_PIN` auto-start the control server at launch;
+  `PROTIMER_AUTO_OPEN=1` reopens configured outputs (kiosk mode)
 
-Phase 2 (planned): drag-and-drop WYSIWYG layout editor, LAN browser remote,
-HTTP/WebSocket + OSC control (Bitfocus Companion / Stream Deck).
+Roadmap: bundled installers + signing/notarization CI, display-sleep
+prevention, per-output test patterns, rundown drag-reorder.
 
 ## Repository layout
 

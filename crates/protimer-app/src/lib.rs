@@ -92,6 +92,7 @@ pub fn run() {
             commands::identify_outputs,
             commands::display_ready,
             commands::frontend_log,
+            commands::open_editor,
             commands::display_escape,
             commands::save_project,
             commands::load_project_file,
