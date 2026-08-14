@@ -19,6 +19,17 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
+/// Per-window authority (PR review item 12): displays are render/listen
+/// only. Mutating/sensitive commands may only be invoked from the operator
+/// console (or the editor where noted); the capability files narrow the
+/// plugin surface the same way.
+pub(crate) fn require_control_window(window: &tauri::WebviewWindow) -> CmdResult {
+    match window.label() {
+        "operator" | "editor" => Ok(()),
+        other => Err(format!("command not permitted from window '{other}'")),
+    }
+}
+
 #[derive(Serialize)]
 pub struct ConfigView {
     pub meta: ProjectMeta,
@@ -50,9 +61,16 @@ fn parse_source(source: &str) -> CommandSource {
 }
 
 #[tauri::command]
-pub fn dispatch(app: AppHandle, cmd: Command, source: Option<String>) {
+pub fn dispatch(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    cmd: Command,
+    source: Option<String>,
+) -> CmdResult {
+    require_control_window(&window)?;
     let source = parse_source(source.as_deref().unwrap_or("operator_ui"));
     dispatch_command(&app, cmd, source);
+    Ok(())
 }
 
 #[tauri::command]
@@ -66,7 +84,7 @@ pub fn get_snapshot(state: State<AppState>) -> StateSnapshot {
 
 #[tauri::command]
 pub fn get_config(state: State<AppState>) -> ConfigView {
-    let engine = state.engine.lock().unwrap();
+    let engine = crate::state::relock(&state.engine);
     let project = engine.project();
     ConfigView {
         meta: project.meta.clone(),
@@ -74,19 +92,19 @@ pub fn get_config(state: State<AppState>) -> ConfigView {
         layouts: project.all_layouts(),
         outputs: project.outputs.clone(),
         settings: project.settings.clone(),
-        asset_ids: state.assets.lock().unwrap().keys().cloned().collect(),
+        asset_ids: crate::state::relock(&state.assets).keys().cloned().collect(),
     }
 }
 
 #[tauri::command]
 pub fn get_rundown(state: State<AppState>) -> Rundown {
-    state.engine.lock().unwrap().project().rundown.clone()
+    crate::state::relock(&state.engine).project().rundown.clone()
 }
 
 /// Full append-only run history (post-show reporting, per-segment actuals).
 #[tauri::command]
 pub fn get_run_ledger(state: State<AppState>) -> Vec<protimer_core::SegmentRun> {
-    state.engine.lock().unwrap().ledger().to_vec()
+    crate::state::relock(&state.engine).ledger().to_vec()
 }
 
 #[tauri::command]
@@ -96,21 +114,31 @@ pub fn list_monitors(app: AppHandle) -> Vec<MonitorInfo> {
 
 #[tauri::command]
 pub fn open_output(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     window_id: String,
     monitor_index: Option<usize>,
 ) -> CmdResult {
+    require_control_window(&window)?;
     crate::windows::open_output(&app, &window_id, monitor_index)
 }
 
 #[tauri::command]
-pub fn close_output(app: AppHandle, window_id: String) {
+pub fn close_output(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    window_id: String,
+) -> CmdResult {
+    require_control_window(&window)?;
     crate::windows::close_output(&app, &window_id);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn identify_outputs(app: AppHandle) {
+pub fn identify_outputs(window: tauri::WebviewWindow, app: AppHandle) -> CmdResult {
+    require_control_window(&window)?;
     crate::windows::identify_outputs(&app);
+    Ok(())
 }
 
 /// Surfaced from webview error handlers so display-page failures are
@@ -121,7 +149,8 @@ pub fn frontend_log(window_id: String, message: String) {
 }
 
 #[tauri::command]
-pub fn open_editor(app: AppHandle) -> CmdResult {
+pub fn open_editor(window: tauri::WebviewWindow, app: AppHandle) -> CmdResult {
+    require_control_window(&window)?;
     if let Some(existing) = app.get_webview_window("editor") {
         let _ = existing.show();
         let _ = existing.set_focus();
@@ -162,23 +191,33 @@ pub fn display_escape(app: AppHandle, window_id: String) {
 }
 
 #[tauri::command]
-pub fn save_project(state: State<AppState>, path: PathBuf) -> CmdResult {
+pub fn save_project(
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+    path: PathBuf,
+) -> CmdResult {
+    require_control_window(&window)?;
     let bundle = ProjectBundle {
-        project: state.engine.lock().unwrap().project().clone(),
-        assets: state.assets.lock().unwrap().clone(),
+        project: crate::state::relock(&state.engine).project().clone(),
+        assets: crate::state::relock(&state.assets).clone(),
     };
     protimer_persist::save_project(&path, &bundle).map_err(err)
 }
 
 #[tauri::command]
-pub fn load_project_file(app: AppHandle, path: PathBuf) -> CmdResult {
-    if app.state::<AppState>().engine.lock().unwrap().show_mode() == protimer_core::ShowMode::Show {
+pub fn load_project_file(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    path: PathBuf,
+) -> CmdResult {
+    require_control_window(&window)?;
+    if crate::state::relock(&app.state::<AppState>().engine).show_mode() == protimer_core::ShowMode::Show {
         return Err(
             "project load blocked while Show Mode is armed — exit Show Mode first".into(),
         );
     }
     let bundle = protimer_persist::load_project(&path).map_err(err)?;
-    *app.state::<AppState>().assets.lock().unwrap() = bundle.assets;
+    *crate::state::relock(&app.state::<AppState>().assets) = bundle.assets;
     dispatch_command(
         &app,
         Command::LoadProject {
@@ -190,8 +229,13 @@ pub fn load_project_file(app: AppHandle, path: PathBuf) -> CmdResult {
 }
 
 #[tauri::command]
-pub fn import_csv_file(app: AppHandle, path: PathBuf) -> CmdResult<Rundown> {
-    if app.state::<AppState>().engine.lock().unwrap().show_mode() == protimer_core::ShowMode::Show {
+pub fn import_csv_file(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    path: PathBuf,
+) -> CmdResult<Rundown> {
+    require_control_window(&window)?;
+    if crate::state::relock(&app.state::<AppState>().engine).show_mode() == protimer_core::ShowMode::Show {
         return Err(
             "rundown import blocked while Show Mode is armed — exit Show Mode first".into(),
         );
@@ -208,15 +252,25 @@ pub fn import_csv_file(app: AppHandle, path: PathBuf) -> CmdResult<Rundown> {
 }
 
 #[tauri::command]
-pub fn export_csv_file(state: State<AppState>, path: PathBuf) -> CmdResult {
-    let rundown = state.engine.lock().unwrap().project().rundown.clone();
+pub fn export_csv_file(
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+    path: PathBuf,
+) -> CmdResult {
+    require_control_window(&window)?;
+    let rundown = crate::state::relock(&state.engine).project().rundown.clone();
     protimer_persist::export_csv(&path, &rundown).map_err(err)
 }
 
 /// Store/replace the show logo under the well-known id every built-in layout
 /// references. Displays refetch on the layout_rev bump.
 #[tauri::command]
-pub fn upload_logo(app: AppHandle, path: PathBuf) -> CmdResult<String> {
+pub fn upload_logo(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    path: PathBuf,
+) -> CmdResult<String> {
+    require_control_window(&window)?;
     const LOGO_ID: &str = "logo-main";
     let bytes = std::fs::read(&path).map_err(err)?;
     if bytes.len() > 32 * 1024 * 1024 {
@@ -230,14 +284,14 @@ pub fn upload_logo(app: AppHandle, path: PathBuf) -> CmdResult<String> {
         .insert(LOGO_ID.to_string(), bytes);
     state.mark_dirty();
     // Bump layout_rev via the command funnel so every window refetches.
-    let outputs = state.engine.lock().unwrap().project().outputs.clone();
+    let outputs = crate::state::relock(&state.engine).project().outputs.clone();
     dispatch_command(&app, Command::SetOutputs { outputs }, CommandSource::System);
     Ok(LOGO_ID.to_string())
 }
 
 #[tauri::command]
 pub fn check_recovery(state: State<AppState>) -> Option<RecoveryInfo> {
-    state.recovery.lock().unwrap().as_ref().map(|r| {
+    crate::state::relock(&state.recovery).as_ref().map(|r| {
         let stamp = r.runtime.as_ref().map(|rt| rt.wall_ms).unwrap_or(0);
         RecoveryInfo {
             wall_ms: stamp,
@@ -248,7 +302,12 @@ pub fn check_recovery(state: State<AppState>) -> Option<RecoveryInfo> {
 }
 
 #[tauri::command]
-pub fn accept_recovery(app: AppHandle, include_downtime: bool) -> CmdResult {
+pub fn accept_recovery(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    include_downtime: bool,
+) -> CmdResult {
+    require_control_window(&window)?;
     let state = app.state::<AppState>();
     let recovery = state
         .recovery
@@ -256,9 +315,9 @@ pub fn accept_recovery(app: AppHandle, include_downtime: bool) -> CmdResult {
         .unwrap()
         .take()
         .ok_or("no recovery pending")?;
-    *state.assets.lock().unwrap() = recovery.bundle.assets;
+    *crate::state::relock(&state.assets) = recovery.bundle.assets;
     let snapshot = {
-        let mut engine = state.engine.lock().unwrap();
+        let mut engine = crate::state::relock(&state.engine);
         let now = Instant::now();
         engine.apply(
             Command::LoadProject {
@@ -284,7 +343,12 @@ pub fn accept_recovery(app: AppHandle, include_downtime: bool) -> CmdResult {
 }
 
 #[tauri::command]
-pub fn decline_recovery(state: State<AppState>) {
-    state.recovery.lock().unwrap().take();
+pub fn decline_recovery(
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+) -> CmdResult {
+    require_control_window(&window)?;
+    crate::state::relock(&state.recovery).take();
     protimer_persist::clear_recovery(&state.autosave_dir);
+    Ok(())
 }

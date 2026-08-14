@@ -21,6 +21,12 @@ use axum::Router;
 use protimer_core::{Command, CommandSource, StateSnapshot};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+
+/// Poison-recovering lock: a panicked holder must never take down the LAN
+/// surface mid-show (see the same policy in the app crate).
+fn relock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
@@ -98,7 +104,7 @@ pub async fn start(
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
-                    Ok(snap) => *latest.lock().unwrap() = Some(snap),
+                    Ok(snap) => *relock(&latest) = Some(snap),
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
@@ -164,7 +170,7 @@ async fn get_state(State(state): State<ServerState>, headers: HeaderMap) -> impl
     if !pin_ok(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
     }
-    let latest = { state.latest.lock().unwrap().clone() };
+    let latest = { relock(&state.latest).clone() };
     match latest {
         Some(snap) => axum::Json(snap).into_response(),
         None => (StatusCode::SERVICE_UNAVAILABLE, "no snapshot yet").into_response(),
@@ -262,7 +268,7 @@ async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
     // Send the latest snapshot immediately so the remote paints instantly.
     // (Guard scoped tightly: never hold a std::sync::Mutex across an await.)
     let latest_json = {
-        let latest = state.latest.lock().unwrap();
+        let latest = relock(&state.latest);
         latest.as_ref().and_then(|s| serde_json::to_string(s).ok())
     };
     if let Some(json) = latest_json {

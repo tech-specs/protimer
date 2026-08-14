@@ -195,3 +195,21 @@ async fn osc_datagram_reaches_engine_channel() {
     assert!(matches!(cmd, Command::NextCue));
     assert_eq!(source, CommandSource::Osc);
 }
+
+#[tokio::test]
+async fn oversized_body_is_rejected() {
+    // Regression for the 64KB body bound: a huge payload must be refused
+    // before parsing and nothing may reach the engine.
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    let big = format!(
+        r#"{{"type":"set_message","text":"{}"}}"#,
+        "x".repeat(100 * 1024)
+    );
+    let status = http_post(handle.http_addr, "/api/v1/command", &big).await;
+    assert_eq!(status, 413, "payload too large");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), cmd_rx.recv())
+            .await
+            .is_err()
+    );
+}

@@ -31,13 +31,13 @@ fn lan_addresses() -> Vec<String> {
 
 #[tauri::command]
 pub fn lan_status(state: tauri::State<AppState>) -> LanStatus {
-    let server = state.lan_server.lock().unwrap();
+    let server = crate::state::relock(&state.lan_server);
     match server.as_ref() {
         Some(handle) => LanStatus {
             running: true,
             http_port: Some(handle.http_addr.port()),
             osc_port: handle.osc_addr.map(|a| a.port()),
-            pin_required: *state.lan_pin_required.lock().unwrap(),
+            pin_required: *crate::state::relock(&state.lan_pin_required),
             addresses: lan_addresses(),
         },
         None => LanStatus {
@@ -66,7 +66,7 @@ pub fn autostart_from_env(app: &AppHandle) {
     let pin = std::env::var("PROTIMER_LAN_PIN").ok();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        match start_lan_server(app.clone(), http_port, osc_port.is_some(), osc_port.unwrap_or(4591), pin)
+        match start_lan_server_inner(app.clone(), http_port, osc_port.is_some(), osc_port.unwrap_or(4591), pin)
             .await
         {
             Ok(status) => {
@@ -86,6 +86,21 @@ pub fn autostart_from_env(app: &AppHandle) {
 
 #[tauri::command]
 pub async fn start_lan_server(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    http_port: u16,
+    osc_enabled: bool,
+    osc_port: u16,
+    pin: Option<String>,
+) -> Result<LanStatus, String> {
+    crate::commands::require_control_window(&window)?;
+    drop(window);
+    start_lan_server_inner(app, http_port, osc_enabled, osc_port, pin).await
+}
+
+/// Guard-free entry shared by the Tauri command (window-validated above) and
+/// the headless env auto-start, which has no calling webview.
+async fn start_lan_server_inner(
     app: AppHandle,
     http_port: u16,
     osc_enabled: bool,
@@ -93,12 +108,12 @@ pub async fn start_lan_server(
     pin: Option<String>,
 ) -> Result<LanStatus, String> {
     let state = app.state::<AppState>();
-    if state.engine.lock().unwrap().show_mode() == ShowMode::Show {
+    if crate::state::relock(&state.engine).show_mode() == ShowMode::Show {
         return Err(
             "LAN bind changes blocked while Show Mode is armed — exit Show Mode first".into(),
         );
     }
-    if state.lan_server.lock().unwrap().is_some() {
+    if crate::state::relock(&state.lan_server).is_some() {
         return Err("LAN server already running".into());
     }
     let pin = pin.filter(|p| !p.trim().is_empty());
@@ -134,21 +149,25 @@ pub async fn start_lan_server(
         pin_required,
         addresses: lan_addresses(),
     };
-    *state.lan_pin_required.lock().unwrap() = pin_required;
-    *state.lan_server.lock().unwrap() = Some(handle);
+    *crate::state::relock(&state.lan_pin_required) = pin_required;
+    *crate::state::relock(&state.lan_server) = Some(handle);
     Ok(status)
 }
 
 #[tauri::command]
-pub fn stop_lan_server(app: AppHandle) -> Result<(), String> {
+pub fn stop_lan_server(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<(), String> {
+    crate::commands::require_control_window(&window)?;
     let state = app.state::<AppState>();
-    if state.engine.lock().unwrap().show_mode() == ShowMode::Show {
+    if crate::state::relock(&state.engine).show_mode() == ShowMode::Show {
         return Err(
             "LAN bind changes blocked while Show Mode is armed — exit Show Mode first".into(),
         );
     }
     // Dropping the handle aborts the server tasks.
-    state.lan_server.lock().unwrap().take();
-    *state.lan_pin_required.lock().unwrap() = false;
+    crate::state::relock(&state.lan_server).take();
+    *crate::state::relock(&state.lan_pin_required) = false;
     Ok(())
 }

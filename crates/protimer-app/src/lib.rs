@@ -34,7 +34,7 @@ pub fn run() {
     let app_state = AppState::new(autosave_dir.clone());
     // Offer recovery if the previous session did not exit cleanly.
     if let Some(recovery) = protimer_persist::load_recovery(&autosave_dir) {
-        *app_state.recovery.lock().unwrap() = Some(recovery);
+        *crate::state::relock(&app_state.recovery) = Some(recovery);
     }
 
     tauri::Builder::default()
@@ -56,7 +56,7 @@ pub fn run() {
                 .to_string();
             let asset_id = urlencoding_decode(&asset_id);
             let state = ctx.app_handle().state::<AppState>();
-            let assets = state.assets.lock().unwrap();
+            let assets = crate::state::relock(&state.assets);
             match assets.get(&asset_id) {
                 Some(bytes) => Response::builder()
                     .status(StatusCode::OK)

@@ -106,7 +106,7 @@ pub fn open_output(
 
     let state = app.state::<AppState>();
     let saved_ref = {
-        let engine = state.engine.lock().unwrap();
+        let engine = crate::state::relock(&state.engine);
         engine
             .project()
             .outputs
@@ -150,7 +150,7 @@ pub fn open_output(
         size: monitor.size,
     };
     let outputs = {
-        let engine = state.engine.lock().unwrap();
+        let engine = crate::state::relock(&state.engine);
         let mut outputs = engine.project().outputs.clone();
         if let Some(out) = outputs.iter_mut().find(|o| o.window_id == window_id) {
             out.monitor = Some(mref);
@@ -199,7 +199,7 @@ pub fn autoopen_from_env(app: AppHandle) {
             tokio::time::sleep(Duration::from_secs(3)).await;
             let outputs = {
                 let state = app.state::<AppState>();
-                let engine = state.engine.lock().unwrap();
+                let engine = crate::state::relock(&state.engine);
                 engine.project().outputs.clone()
             };
             for output in outputs {

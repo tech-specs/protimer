@@ -71,6 +71,18 @@ impl AppState {
     }
 }
 
+/// Poison-recovering lock: a panicked holder must never take down a live
+/// show. The data may reflect a partially-applied operation; the engine's
+/// invariants are per-command, so rendering/state stay usable and the next
+/// command proceeds. Deliberate policy per the PR review ("handle lock
+/// poisoning deliberately").
+pub fn relock<'a, T>(m: &'a Mutex<T>) -> std::sync::MutexGuard<'a, T> {
+    m.lock().unwrap_or_else(|poisoned| {
+        eprintln!("mutex poisoned; recovering (a previous holder panicked)");
+        poisoned.into_inner()
+    })
+}
+
 pub fn wall_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

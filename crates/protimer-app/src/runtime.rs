@@ -17,7 +17,7 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) {
     let state = app.state::<AppState>();
     let now = Instant::now();
     let (events, snapshot) = {
-        let mut engine = state.engine.lock().unwrap();
+        let mut engine = crate::state::relock(&state.engine);
         let events = engine.apply_with_wall(cmd, now, wall_ms());
         (events, engine.snapshot(now, wall_ms()))
     };
@@ -30,7 +30,7 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) {
 
 pub fn emit_snapshot(app: &AppHandle, snapshot: StateSnapshot) {
     let state = app.state::<AppState>();
-    *state.last_emitted.lock().unwrap() = Some(snapshot.clone());
+    *crate::state::relock(&state.last_emitted) = Some(snapshot.clone());
     // Same stream for LAN WebSocket clients (no receivers -> cheap no-op).
     let _ = state.snap_tx.send(snapshot.clone());
     let _ = app.emit("snapshot", &snapshot);
@@ -113,11 +113,11 @@ pub fn spawn_tick_task(app: AppHandle) {
             let state = app.state::<AppState>();
             let now = Instant::now();
             let (events, snapshot, should_emit) = {
-                let mut engine = state.engine.lock().unwrap();
+                let mut engine = crate::state::relock(&state.engine);
                 let events = engine.tick(now);
                 let snapshot = engine.snapshot(now, wall_ms());
                 let should_emit = {
-                    let last = state.last_emitted.lock().unwrap();
+                    let last = crate::state::relock(&state.last_emitted);
                     match last.as_ref() {
                         Some(prev) => worth_emitting(prev, &snapshot),
                         None => true,
@@ -155,8 +155,8 @@ pub fn spawn_autosave_task(app: AppHandle) {
                 continue;
             }
             let (bundle, runtime) = {
-                let engine = state.engine.lock().unwrap();
-                let assets = state.assets.lock().unwrap();
+                let engine = crate::state::relock(&state.engine);
+                let assets = crate::state::relock(&state.assets);
                 let mut runtime = engine.export_runtime(Instant::now(), wall_ms());
                 runtime.generation = generation;
                 (
