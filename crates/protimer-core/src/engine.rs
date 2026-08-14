@@ -5,7 +5,7 @@ use crate::message::DisplayMessage;
 use crate::project::Project;
 use crate::rundown::{Segment, Thresholds};
 use crate::snapshot::{
-    CueInfo, CueView, MessageView, Phase, StateSnapshot, TimerView, TrtView,
+    CueInfo, CueView, MessageView, Phase, ShowMode, StateSnapshot, TimerView, TrtView,
 };
 use crate::timer::{compute_phase, ShowClock, SpeakerTimer};
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,8 @@ pub struct Engine {
     layout_rev: u32,
     seq: u64,
     last_phase: Phase,
+    /// Session authority: Setup vs armed Show. Not part of the project doc.
+    show_mode: ShowMode,
 }
 
 impl Engine {
@@ -81,6 +83,7 @@ impl Engine {
             layout_rev: 0,
             seq: 0,
             last_phase: Phase::Idle,
+            show_mode: ShowMode::Setup,
         }
     }
 
@@ -94,6 +97,40 @@ impl Engine {
 
     pub fn ledger(&self) -> &[SegmentRun] {
         &self.ledger
+    }
+
+    pub fn show_mode(&self) -> ShowMode {
+        self.show_mode
+    }
+
+    /// Destructive/structural commands blocked while Show Mode is armed.
+    /// Live transport, messaging, and mode changes remain allowed.
+    fn show_mode_reject_reason(cmd: &Command) -> Option<&'static str> {
+        use Command::*;
+        match cmd {
+            ResetTimer { confirm: false } => {
+                Some("reset requires confirm while Show Mode is armed (Shift+R or confirm)")
+            }
+            ResetTrt { confirm: false } => {
+                Some("TRT reset requires confirm while Show Mode is armed")
+            }
+            UpsertSegment { .. }
+            | RemoveSegment { .. }
+            | MoveSegment { .. }
+            | SetRundown { .. }
+            | SetTheme { .. }
+            | SetDefaultThresholds { .. }
+            | SetAutoStart { .. }
+            | SetSchedulePolicy { .. }
+            | UpsertLayout { .. }
+            | RemoveLayout { .. }
+            | AssignLayout { .. }
+            | SetOutputs { .. }
+            | LoadProject { .. } => {
+                Some("structural change blocked while Show Mode is armed — exit Show Mode first")
+            }
+            _ => None,
+        }
     }
 
     fn current_segment(&self) -> Option<&Segment> {
@@ -163,6 +200,16 @@ impl Engine {
     /// Apply one command; returns events for the operator activity log.
     pub fn apply(&mut self, cmd: Command, now: Instant) -> Vec<Event> {
         use Command::*;
+
+        // Show Mode authority is enforced here — not only in the UI.
+        if self.show_mode == ShowMode::Show {
+            if let Some(reason) = Self::show_mode_reject_reason(&cmd) {
+                return vec![Event::CommandRejected {
+                    reason: reason.to_string(),
+                }];
+            }
+        }
+
         let mut events = match cmd {
             StartTimer => {
                 if self.current_index.is_none() && !self.project.rundown.segments.is_empty() {
@@ -192,7 +239,7 @@ impl Engine {
                     self.apply(StartTimer, now)
                 }
             }
-            ResetTimer => {
+            ResetTimer { confirm: _ } => {
                 self.timer.reset();
                 vec![Event::TimerReset]
             }
@@ -262,7 +309,7 @@ impl Engine {
                     vec![]
                 }
             }
-            ResetTrt => {
+            ResetTrt { confirm: _ } => {
                 self.trt.reset();
                 vec![Event::TrtReset]
             }
@@ -383,6 +430,18 @@ impl Engine {
                 self.project.settings.auto_start_on_advance = on;
                 vec![]
             }
+            SetSchedulePolicy { policy } => {
+                self.project.settings.schedule_policy = policy;
+                vec![]
+            }
+            SetShowMode { mode } => {
+                if self.show_mode == mode {
+                    vec![]
+                } else {
+                    self.show_mode = mode;
+                    vec![Event::ShowModeChanged { mode }]
+                }
+            }
             UpsertLayout { layout } => {
                 if let Some(slot) = self
                     .project
@@ -441,6 +500,8 @@ impl Engine {
                 self.blackout = false;
                 self.theme_rev += 1;
                 self.layout_rev += 1;
+                // Loading a project always returns to Setup — new show plan.
+                self.show_mode = ShowMode::Setup;
                 vec![Event::ProjectLoaded, Event::CueChanged { index: None }]
             }
         };
@@ -486,6 +547,8 @@ impl Engine {
             &self.ledger,
             &self.project.rundown,
             self.current_segment().map(|_| self.timer.elapsed(now)),
+            self.project.settings.schedule_policy,
+            self.current_index,
         )
     }
 
@@ -542,6 +605,7 @@ impl Engine {
             flash_seq: self.flash_seq,
             theme_rev: self.theme_rev,
             layout_rev: self.layout_rev,
+            show_mode: self.show_mode,
         }
     }
 

@@ -497,6 +497,104 @@ fn next_at_last_segment_is_noop() {
 }
 
 #[test]
+fn flexible_policy_ignores_jumped_over_and_skipped() {
+    // Executable docs for SchedulePolicy::FlexibleRundown (default).
+    let (mut e, mut c) = engine();
+    assert_eq!(
+        e.project().settings.schedule_policy,
+        SchedulePolicy::FlexibleRundown
+    );
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(600)); // Opening on time
+    e.apply(Command::JumpToIndex { index: 2 }, c.now()); // skip Keynote
+    assert_eq!(e.snapshot(c.now(), 0).diff_ms, 0);
+}
+
+#[test]
+fn fixed_policy_charges_jumped_over_and_skipped() {
+    let (mut e, mut c) = engine();
+    e.apply(
+        Command::SetSchedulePolicy {
+            policy: SchedulePolicy::FixedSchedule,
+        },
+        c.now(),
+    );
+
+    // Jump over Keynote (1200s): Fixed charges +planned for the unused slot.
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(600));
+    e.apply(Command::JumpToIndex { index: 2 }, c.now());
+    assert_eq!(
+        e.snapshot(c.now(), 0).diff_ms,
+        1_200_000,
+        "jumped-over Keynote counts as +planned behind"
+    );
+
+    // Skipped (entered, never started) also charges +planned under Fixed.
+    let mut p = project_3seg();
+    p.settings.auto_start_on_advance = false;
+    p.settings.schedule_policy = SchedulePolicy::FixedSchedule;
+    e.apply(Command::LoadProject { project: p }, c.now());
+    e.apply(Command::NextCue, c.now()); // arm Opening
+    e.apply(Command::NextCue, c.now()); // skip Opening untouched
+    assert_eq!(e.ledger()[0].outcome, RunOutcome::Skipped);
+    assert_eq!(
+        e.snapshot(c.now(), 0).diff_ms,
+        600_000,
+        "skipped Opening charges full planned under Fixed"
+    );
+}
+
+#[test]
+fn show_mode_blocks_structural_and_unconfirmed_reset() {
+    let (mut e, mut c) = engine();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(30));
+    e.apply(Command::SetShowMode { mode: ShowMode::Show }, c.now());
+    assert_eq!(e.snapshot(c.now(), 0).show_mode, ShowMode::Show);
+
+    // Live transport still works.
+    let ev = e.apply(Command::PauseTimer, c.now());
+    assert!(ev.contains(&Event::TimerPaused));
+    let ev = e.apply(Command::PauseAll, c.now());
+    assert!(ev.iter().all(|e| !matches!(e, Event::CommandRejected { .. })));
+
+    // Unconfirmed reset rejected.
+    let ev = e.apply(Command::ResetTimer { confirm: false }, c.now());
+    assert!(matches!(
+        &ev[0],
+        Event::CommandRejected { reason } if reason.contains("confirm")
+    ));
+    assert_eq!(e.snapshot(c.now(), 0).timer.elapsed_ms, 30_000);
+
+    // Confirmed reset allowed.
+    let ev = e.apply(Command::ResetTimer { confirm: true }, c.now());
+    assert!(ev.contains(&Event::TimerReset));
+    assert_eq!(e.snapshot(c.now(), 0).timer.elapsed_ms, 0);
+
+    // Structural blocked.
+    let id = e.project().rundown.segments[0].id;
+    let ev = e.apply(Command::RemoveSegment { id }, c.now());
+    assert!(matches!(&ev[0], Event::CommandRejected { .. }));
+    assert_eq!(e.project().rundown.segments.len(), 3);
+
+    let ev = e.apply(
+        Command::LoadProject {
+            project: Project::default(),
+        },
+        c.now(),
+    );
+    assert!(matches!(&ev[0], Event::CommandRejected { .. }));
+    assert_eq!(e.project().rundown.segments.len(), 3);
+
+    // Exit Show Mode unlocks structural edits.
+    e.apply(Command::SetShowMode { mode: ShowMode::Setup }, c.now());
+    let ev = e.apply(Command::RemoveSegment { id }, c.now());
+    assert!(ev.contains(&Event::RundownChanged));
+    assert_eq!(e.project().rundown.segments.len(), 2);
+}
+
+#[test]
 fn builtin_layouts_parse_and_reference_theme_tokens() {
     let layouts = Layout::builtins();
     assert_eq!(layouts.len(), 4);

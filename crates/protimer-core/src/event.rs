@@ -24,4 +24,7 @@ pub enum Event {
     LayoutsChanged,
     OutputsChanged,
     ProjectLoaded,
+    ShowModeChanged { mode: crate::snapshot::ShowMode },
+    /// Structural/destructive command blocked while Show Mode is armed.
+    CommandRejected { reason: String },
 }

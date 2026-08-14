@@ -3,6 +3,7 @@
 
 use crate::runtime::dispatch_command;
 use crate::state::AppState;
+use protimer_core::ShowMode;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
@@ -36,7 +37,7 @@ pub fn lan_status(state: tauri::State<AppState>) -> LanStatus {
             running: true,
             http_port: Some(handle.http_addr.port()),
             osc_port: handle.osc_addr.map(|a| a.port()),
-            pin_required: false, // reported by start; not stored on the handle
+            pin_required: *state.lan_pin_required.lock().unwrap(),
             addresses: lan_addresses(),
         },
         None => LanStatus {
@@ -92,6 +93,11 @@ pub async fn start_lan_server(
     pin: Option<String>,
 ) -> Result<LanStatus, String> {
     let state = app.state::<AppState>();
+    if state.engine.lock().unwrap().show_mode() == ShowMode::Show {
+        return Err(
+            "LAN bind changes blocked while Show Mode is armed — exit Show Mode first".into(),
+        );
+    }
     if state.lan_server.lock().unwrap().is_some() {
         return Err("LAN server already running".into());
     }
@@ -128,12 +134,21 @@ pub async fn start_lan_server(
         pin_required,
         addresses: lan_addresses(),
     };
+    *state.lan_pin_required.lock().unwrap() = pin_required;
     *state.lan_server.lock().unwrap() = Some(handle);
     Ok(status)
 }
 
 #[tauri::command]
-pub fn stop_lan_server(state: tauri::State<AppState>) {
+pub fn stop_lan_server(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if state.engine.lock().unwrap().show_mode() == ShowMode::Show {
+        return Err(
+            "LAN bind changes blocked while Show Mode is armed — exit Show Mode first".into(),
+        );
+    }
     // Dropping the handle aborts the server tasks.
     state.lan_server.lock().unwrap().take();
+    *state.lan_pin_required.lock().unwrap() = false;
+    Ok(())
 }

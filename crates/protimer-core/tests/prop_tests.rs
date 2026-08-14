@@ -62,7 +62,7 @@ proptest! {
                 Op::Start => { engine.apply(Command::StartTimer, now); }
                 Op::Pause => { engine.apply(Command::PauseTimer, now); }
                 Op::Toggle => { engine.apply(Command::ToggleTimer, now); }
-                Op::Reset => { engine.apply(Command::ResetTimer, now); }
+                Op::Reset => { engine.apply(Command::ResetTimer { confirm: false }, now); }
                 Op::Adjust(d) => { engine.apply(Command::AdjustTimer { delta_ms: d }, now); }
                 Op::Next => { engine.apply(Command::NextCue, now); }
                 Op::Prev => { engine.apply(Command::PrevCue, now); }

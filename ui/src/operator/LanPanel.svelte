@@ -11,7 +11,7 @@
 
   let status: LanStatus | null = $state(null);
   let httpPort = $state("4590");
-  let oscEnabled = $state(true);
+  let oscEnabled = $state(false);
   let oscPort = $state("4591");
   let pin = $state("");
   let error = $state("");

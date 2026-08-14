@@ -35,6 +35,23 @@ pub struct OutputConfig {
     pub layout_id: String,
 }
 
+/// How schedule-diff treats skips, jumps, and unused planned slots.
+///
+/// Executable policy (see `ledger::compute_diff` tests):
+/// - **FlexibleRundown** (default): only segments that held the stage count.
+///   Skipped/Abandoned → 0; jumped-over never-entered segments → 0;
+///   under-runs bank only when the operator advances.
+/// - **FixedSchedule**: planned slots remain "due" once the operator has
+///   advanced past them. Skipped and jumped-over segments charge `+planned`
+///   (behind). Abandoned still → 0 (operator retreated; not a schedule fact).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SchedulePolicy {
+    #[default]
+    FlexibleRundown,
+    FixedSchedule,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
@@ -46,6 +63,8 @@ pub struct Settings {
     pub trt_mode: TrtMode,
     #[serde(default = "default_presets")]
     pub message_presets: Vec<MessagePreset>,
+    #[serde(default)]
+    pub schedule_policy: SchedulePolicy,
 }
 
 fn default_true() -> bool {
@@ -59,6 +78,7 @@ impl Default for Settings {
             auto_start_on_advance: true,
             trt_mode: TrtMode::default(),
             message_presets: default_presets(),
+            schedule_policy: SchedulePolicy::default(),
         }
     }
 }

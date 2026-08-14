@@ -60,6 +60,21 @@
   </div>
 
   <div class="row">
+    <span class="muted">Schedule</span>
+    <select
+      value={config.settings.schedule_policy}
+      onchange={(e) =>
+        dispatch({
+          type: "set_schedule_policy",
+          policy: e.currentTarget.value as "flexible_rundown" | "fixed_schedule",
+        })}
+    >
+      <option value="flexible_rundown">Flexible rundown</option>
+      <option value="fixed_schedule">Fixed schedule</option>
+    </select>
+  </div>
+
+  <div class="row">
     <span class="muted">Amber at</span>
     <input class="short" bind:value={amber} onchange={applyThresholds} />
     <span class="muted">Red at</span>

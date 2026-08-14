@@ -13,6 +13,16 @@ pub enum Phase {
     Overtime,
 }
 
+/// Operator authority mode. Setup allows structural edits; Show blocks
+/// destructive/structural commands in the Rust engine (not only the UI).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShowMode {
+    #[default]
+    Setup,
+    Show,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimerView {
     /// Signed; negative = overtime. Includes operator adjustments.
@@ -80,4 +90,7 @@ pub struct StateSnapshot {
     /// not pushed at 10 Hz).
     pub theme_rev: u32,
     pub layout_rev: u32,
+    /// Setup vs armed Show Mode (session authority).
+    #[serde(default)]
+    pub show_mode: ShowMode,
 }

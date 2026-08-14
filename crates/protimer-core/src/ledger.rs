@@ -4,6 +4,7 @@
 //! semantics (re-running a segment) are DERIVED: the latest run per segment
 //! is the effective one for schedule math.
 
+use crate::project::SchedulePolicy;
 use crate::rundown::{Rundown, SegmentId};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -61,29 +62,49 @@ pub struct SegmentRun {
 /// - `Live`      -> `max(0, current_elapsed − planned)`: under-run isn't
 ///                  banked until the operator advances.
 /// - `Completed` -> `actual − planned`.
-/// - `Abandoned`/`Skipped` -> 0.
+/// - `Abandoned` -> 0 (both policies).
+/// - `Skipped`   -> Flexible: 0; Fixed: `+planned`.
+/// - no run, index &lt; current cue (jumped over) -> Flexible: 0; Fixed: `+planned`.
 /// Runs of segments no longer in the rundown are retained as history but
 /// contribute nothing: the plan changed, and diff measures the current plan.
 pub fn compute_diff(
     ledger: &[SegmentRun],
     rundown: &Rundown,
     current_elapsed: Option<Duration>,
+    policy: SchedulePolicy,
+    current_index: Option<usize>,
 ) -> i64 {
     rundown
         .segments
         .iter()
-        .filter_map(|seg| {
-            let latest = ledger.iter().rev().find(|r| r.segment_id == seg.id)?;
-            Some(match latest.outcome {
-                RunOutcome::Live => {
-                    let elapsed = current_elapsed.unwrap_or_default().as_millis() as i64;
-                    (elapsed - latest.planned.as_millis() as i64).max(0)
+        .enumerate()
+        .map(|(idx, seg)| {
+            let planned = seg.planned.as_millis() as i64;
+            let latest = ledger.iter().rev().find(|r| r.segment_id == seg.id);
+            match latest {
+                Some(run) => match run.outcome {
+                    RunOutcome::Live => {
+                        let elapsed = current_elapsed.unwrap_or_default().as_millis() as i64;
+                        (elapsed - planned).max(0)
+                    }
+                    RunOutcome::Completed => {
+                        run.actual.as_millis() as i64 - planned
+                    }
+                    RunOutcome::Abandoned => 0,
+                    RunOutcome::Skipped => match policy {
+                        SchedulePolicy::FlexibleRundown => 0,
+                        SchedulePolicy::FixedSchedule => planned,
+                    },
+                },
+                None => {
+                    // Jumped-over: operator has advanced past this slot.
+                    let past = current_index.is_some_and(|ci| idx < ci);
+                    match (policy, past) {
+                        (SchedulePolicy::FixedSchedule, true) => planned,
+                        _ => 0,
+                    }
                 }
-                RunOutcome::Completed => {
-                    latest.actual.as_millis() as i64 - latest.planned.as_millis() as i64
-                }
-                RunOutcome::Abandoned | RunOutcome::Skipped => 0,
-            })
+            }
         })
         .sum()
 }
@@ -94,6 +115,9 @@ pub fn compute_diff(
 pub fn effective_actuals(ledger: &[SegmentRun]) -> Vec<&SegmentRun> {
     let mut out: Vec<&SegmentRun> = Vec::new();
     for run in ledger.iter().rev() {
+        if run.outcome == RunOutcome::Live {
+            continue;
+        }
         if out.iter().any(|r| r.segment_id == run.segment_id) {
             continue;
         }

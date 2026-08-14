@@ -45,7 +45,8 @@
         "flash": false,
         "auto_clear_ms": null
       }
-    ]
+    ],
+    "schedule_policy": "flexible_rundown"
   },
   "rundown": {
     "segments": [

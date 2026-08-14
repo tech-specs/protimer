@@ -72,7 +72,7 @@ impl RemoteCommandV1 {
             R::StartTimer => Command::StartTimer,
             R::PauseTimer => Command::PauseTimer,
             R::ToggleTimer => Command::ToggleTimer,
-            R::ResetTimer => Command::ResetTimer,
+            R::ResetTimer => Command::ResetTimer { confirm: false },
             R::AdjustTimer { delta_ms } => {
                 if delta_ms.abs() > MAX_ADJUST_MS {
                     return Err(RemoteError::AdjustOutOfRange);
@@ -90,7 +90,7 @@ impl RemoteCommandV1 {
             }
             R::StartTrt => Command::StartTrt,
             R::PauseTrt => Command::PauseTrt,
-            R::ResetTrt => Command::ResetTrt,
+            R::ResetTrt => Command::ResetTrt { confirm: false },
             R::PauseAll => Command::PauseAll,
             R::SetMessage {
                 text,

@@ -190,10 +190,22 @@
         <span class="muted show-name">{config.meta.name || "Untitled Show"}</span>
       </div>
       <div class="row">
-        <button onclick={doOpen}>Open…</button>
+        <button
+          class="mode-btn"
+          class:armed={snapshot.show_mode === "show"}
+          title="Show Mode blocks structural edits and unconfirmed resets"
+          onclick={() =>
+            dispatch({
+              type: "set_show_mode",
+              mode: snapshot.show_mode === "show" ? "setup" : "show",
+            })}
+        >
+          {snapshot.show_mode === "show" ? "SHOW MODE" : "Setup mode"}
+        </button>
+        <button onclick={doOpen} disabled={snapshot.show_mode === "show"}>Open…</button>
         <button onclick={doSave}>Save</button>
         <button onclick={doSaveAs}>Save As…</button>
-        <button onclick={doImportCsv}>Import CSV…</button>
+        <button onclick={doImportCsv} disabled={snapshot.show_mode === "show"}>Import CSV…</button>
         <button onclick={doExportCsv}>Export CSV…</button>
         <button onclick={() => invoke("open_editor")}>Layout Editor</button>
       </div>
@@ -324,6 +336,15 @@
   }
   .show-name {
     margin-left: 8px;
+  }
+  .mode-btn {
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .mode-btn.armed {
+    background: var(--red);
+    border-color: var(--red);
+    color: #fff;
   }
   .clock {
     font-size: 22px;

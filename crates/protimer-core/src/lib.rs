@@ -21,9 +21,9 @@ pub use event::Event;
 pub use layout::{ComponentInstance, ComponentKind, Layout, Rect, Style, Theme};
 pub use ledger::{RunId, RunOutcome, SegmentRun};
 pub use message::{DisplayMessage, MessagePreset};
-pub use project::{MonitorRef, OutputConfig, Project, ProjectMeta, Settings};
+pub use project::{MonitorRef, OutputConfig, Project, ProjectMeta, SchedulePolicy, Settings};
 pub use rundown::{Rundown, Segment, SegmentId, Thresholds};
-pub use snapshot::{Phase, StateSnapshot};
+pub use snapshot::{Phase, ShowMode, StateSnapshot};
 pub use timer::{ShowClock, SpeakerTimer, TrtMode};
 
 /// Serde helper: (de)serialize `std::time::Duration` as integer milliseconds.

@@ -45,6 +45,8 @@ pub struct AppState {
     pub snap_tx: broadcast::Sender<StateSnapshot>,
     /// Running LAN server, if the operator enabled it.
     pub lan_server: Mutex<Option<protimer_server::ServerHandle>>,
+    /// Whether the running LAN server was started with a PIN (for status UI).
+    pub lan_pin_required: Mutex<bool>,
 }
 
 impl AppState {
@@ -58,6 +60,7 @@ impl AppState {
             recovery: Mutex::new(None),
             snap_tx: broadcast::channel(16).0,
             lan_server: Mutex::new(None),
+            lan_pin_required: Mutex::new(false),
         }
     }
 }

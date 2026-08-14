@@ -76,7 +76,17 @@
       {snapshot.timer.running ? "⏸ Pause" : "▶ Start"}
     </button>
     <button class="big" onclick={() => dispatch({ type: "next_cue" })}>Next ⏭</button>
-    <button onclick={() => dispatch({ type: "reset_timer" })}>Reset</button>
+    <button
+      title={snapshot.show_mode === "show" ? "Show Mode: use Confirm reset" : "Reset timer"}
+      onclick={() =>
+        dispatch({
+          type: "reset_timer",
+          confirm: snapshot.show_mode === "show",
+        })}
+    >
+      {snapshot.show_mode === "show" ? "Confirm reset" : "Reset"}
+    </button>
+    <button onclick={() => dispatch({ type: "pause_all" })}>Pause All</button>
   </div>
 
   <div class="row">
@@ -127,7 +137,15 @@
     >
       {snapshot.trt.running ? "⏸ Pause TRT" : "▶ Start TRT"}
     </button>
-    <button onclick={() => dispatch({ type: "reset_trt" })}>Reset TRT</button>
+    <button
+      onclick={() =>
+        dispatch({
+          type: "reset_trt",
+          confirm: snapshot.show_mode === "show",
+        })}
+    >
+      {snapshot.show_mode === "show" ? "Confirm reset TRT" : "Reset TRT"}
+    </button>
     <span class="spacer"></span>
     <select
       value={snapshot.trt.mode}

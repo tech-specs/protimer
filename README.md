@@ -20,8 +20,12 @@ in lockstep and paused timers can never drift.
   per-segment override), negative counting + flash in overtime, live ±time
   adjustments that extend remaining without corrupting the schedule math
 - **TRT & schedule diff** — total run time counting up or down from a target;
-  schedule diff (`+behind / −ahead`) computed from recorded actuals vs
-  planned, with under-runs banked only when the operator advances
+  schedule diff (`+behind / −ahead`) with explicit **Flexible rundown**
+  (default) vs **Fixed schedule** policy for skips/jumps; under-runs banked
+  only when the operator advances
+- **Show Mode** — arm the show to block structural edits, project load,
+  layout/output changes, and unconfirmed resets in Rust (not only the UI);
+  live transport and messaging stay immediate; Pause All on the transport bar
 - **Messaging** — preset buttons (keys 1–9) + free text to the confidence
   monitors, optional flashing and auto-clear; blackout and flash-displays
 - **Multi-display** — one fullscreen output per monitor, each with its own
@@ -48,8 +52,9 @@ in lockstep and paused timers can never drift.
   `PROTIMER_LAN_PIN` auto-start the control server at launch;
   `PROTIMER_AUTO_OPEN=1` reopens configured outputs (kiosk mode)
 
-Roadmap: bundled installers + signing/notarization CI, display-sleep
-prevention, per-output test patterns, rundown drag-reorder.
+Roadmap: remote command acknowledgements, draft/preview/publish layouts,
+display health + preflight, bundled installers + signing/notarization CI,
+display-sleep prevention, per-output test patterns, rundown drag-reorder.
 
 ## Repository layout
 

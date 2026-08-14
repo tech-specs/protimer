@@ -58,7 +58,11 @@ export interface StateSnapshot {
   flash_seq: number;
   theme_rev: number;
   layout_rev: number;
+  show_mode: ShowMode;
 }
+
+export type ShowMode = "setup" | "show";
+export type SchedulePolicy = "flexible_rundown" | "fixed_schedule";
 
 // ---- Rundown / project ----
 
@@ -105,6 +109,7 @@ export interface Settings {
   auto_start_on_advance: boolean;
   trt_mode: TrtMode;
   message_presets: MessagePreset[];
+  schedule_policy: SchedulePolicy;
 }
 
 export interface MonitorRef {
@@ -193,7 +198,7 @@ export type Command =
   | { type: "start_timer" }
   | { type: "pause_timer" }
   | { type: "toggle_timer" }
-  | { type: "reset_timer" }
+  | { type: "reset_timer"; confirm?: boolean }
   | { type: "adjust_timer"; delta_ms: number }
   | { type: "next_cue" }
   | { type: "prev_cue" }
@@ -201,7 +206,7 @@ export type Command =
   | { type: "jump_to_index"; index: number }
   | { type: "start_trt" }
   | { type: "pause_trt" }
-  | { type: "reset_trt" }
+  | { type: "reset_trt"; confirm?: boolean }
   | { type: "set_trt_mode"; mode: TrtMode }
   | { type: "pause_all" }
   | { type: "set_message"; text: string; flash?: boolean; auto_clear_ms?: number | null }
@@ -215,6 +220,8 @@ export type Command =
   | { type: "set_theme"; theme: Theme }
   | { type: "set_default_thresholds"; thresholds: Thresholds }
   | { type: "set_auto_start"; on: boolean }
+  | { type: "set_schedule_policy"; policy: SchedulePolicy }
+  | { type: "set_show_mode"; mode: ShowMode }
   | { type: "upsert_layout"; layout: Layout }
   | { type: "remove_layout"; id: string }
   | { type: "assign_layout"; window: string; layout_id: string }

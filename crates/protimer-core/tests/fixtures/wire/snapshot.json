@@ -42,5 +42,6 @@
   "blackout": false,
   "flash_seq": 0,
   "theme_rev": 0,
-  "layout_rev": 0
+  "layout_rev": 0,
+  "show_mode": "setup"
 }

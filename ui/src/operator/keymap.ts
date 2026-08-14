@@ -49,7 +49,11 @@ export function resolveKey(e: KeyboardEvent): KeyAction | null {
       return { kind: "command", cmd: { type: "prev_cue" } };
     case "r":
     case "R":
-      return { kind: "command", cmd: { type: "reset_timer" } };
+      // Bare R is rejected in Show Mode; Shift+R confirms deliberate reset.
+      return {
+        kind: "command",
+        cmd: { type: "reset_timer", confirm: e.shiftKey },
+      };
     case "+":
     case "=":
       return adjust(e.shiftKey ? 10_000 : 60_000);

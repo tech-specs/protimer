@@ -172,6 +172,11 @@ pub fn save_project(state: State<AppState>, path: PathBuf) -> CmdResult {
 
 #[tauri::command]
 pub fn load_project_file(app: AppHandle, path: PathBuf) -> CmdResult {
+    if app.state::<AppState>().engine.lock().unwrap().show_mode() == protimer_core::ShowMode::Show {
+        return Err(
+            "project load blocked while Show Mode is armed — exit Show Mode first".into(),
+        );
+    }
     let bundle = protimer_persist::load_project(&path).map_err(err)?;
     *app.state::<AppState>().assets.lock().unwrap() = bundle.assets;
     dispatch_command(
@@ -186,6 +191,11 @@ pub fn load_project_file(app: AppHandle, path: PathBuf) -> CmdResult {
 
 #[tauri::command]
 pub fn import_csv_file(app: AppHandle, path: PathBuf) -> CmdResult<Rundown> {
+    if app.state::<AppState>().engine.lock().unwrap().show_mode() == protimer_core::ShowMode::Show {
+        return Err(
+            "rundown import blocked while Show Mode is armed — exit Show Mode first".into(),
+        );
+    }
     let rundown = protimer_persist::import_csv(&path).map_err(err)?;
     dispatch_command(
         &app,
