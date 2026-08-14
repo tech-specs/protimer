@@ -197,7 +197,7 @@
           onclick={() =>
             dispatch({
               type: "set_show_mode",
-              mode: snapshot.show_mode === "show" ? "setup" : "show",
+              mode: snapshot?.show_mode === "show" ? "setup" : "show",
             })}
         >
           {snapshot.show_mode === "show" ? "SHOW MODE" : "Setup mode"}
