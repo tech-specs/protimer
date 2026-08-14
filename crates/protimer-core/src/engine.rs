@@ -1,12 +1,13 @@
 use crate::command::Command;
 use crate::event::Event;
+use crate::ledger::{RunId, RunOutcome, SegmentRun};
 use crate::message::DisplayMessage;
 use crate::project::Project;
-use crate::rundown::{Segment, SegmentRecord, Thresholds};
+use crate::rundown::{Segment, Thresholds};
 use crate::snapshot::{
     CueInfo, CueView, MessageView, Phase, StateSnapshot, TimerView, TrtView,
 };
-use crate::timer::{compute_diff, compute_phase, ShowClock, SpeakerTimer};
+use crate::timer::{compute_phase, ShowClock, SpeakerTimer};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -20,7 +21,9 @@ pub struct RuntimeState {
     /// the operator onto the wrong segment.
     #[serde(default)]
     pub current_segment_id: Option<crate::rundown::SegmentId>,
-    pub records: Vec<SegmentRecord>,
+    /// The append-only run ledger (see `crate::ledger`).
+    #[serde(default)]
+    pub runs: Vec<SegmentRun>,
     pub timer_accumulated_ms: u64,
     pub timer_adjustment_ms: i64,
     pub timer_was_running: bool,
@@ -43,7 +46,14 @@ pub struct Engine {
     current_index: Option<usize>,
     timer: SpeakerTimer,
     trt: ShowClock,
-    records: Vec<SegmentRecord>,
+    /// Append-only history of stage occurrences. Never truncated except by a
+    /// new show plan (SetRundown / LoadProject).
+    ledger: Vec<SegmentRun>,
+    /// Index of the currently-live run in `ledger`.
+    live_run: Option<usize>,
+    /// Last wall clock seen via `apply_with_wall` (0 in deterministic tests);
+    /// used only to stamp ledger entries, never for timing math.
+    last_wall_ms: u64,
     message: Option<DisplayMessage>,
     blackout: bool,
     flash_seq: u64,
@@ -61,7 +71,9 @@ impl Engine {
             current_index: None,
             timer: SpeakerTimer::default(),
             trt: ShowClock::with_mode(trt_mode),
-            records: Vec::new(),
+            ledger: Vec::new(),
+            live_run: None,
+            last_wall_ms: 0,
             message: None,
             blackout: false,
             flash_seq: 0,
@@ -80,8 +92,8 @@ impl Engine {
         self.current_index
     }
 
-    pub fn records(&self) -> &[SegmentRecord] {
-        &self.records
+    pub fn ledger(&self) -> &[SegmentRun] {
+        &self.ledger
     }
 
     fn current_segment(&self) -> Option<&Segment> {
@@ -95,29 +107,57 @@ impl Engine {
             .unwrap_or(self.project.settings.default_thresholds)
     }
 
-    /// Record the current segment's actual time iff the operator actually ran
-    /// it. Segments left untouched (zero elapsed, not running) are "skipped"
-    /// and contribute nothing to the schedule diff.
-    fn freeze_current(&mut self, now: Instant) {
-        if let Some(seg) = self.current_segment() {
+    /// Close the live run, if any. Closing is the one legitimate transition
+    /// out of `Live` (a live run isn't a completed fact yet); after closing,
+    /// runs are never mutated and never deleted. `abandoned` marks a PrevCue
+    /// retreat (or a live segment being edited away): its time is preserved
+    /// as history but does not count toward the schedule.
+    fn close_live_run(&mut self, now: Instant, abandoned: bool) {
+        if let Some(i) = self.live_run.take() {
             let touched = self.timer.is_running() || !self.timer.elapsed(now).is_zero();
-            if touched {
-                self.records.push(SegmentRecord {
-                    segment_id: seg.id,
-                    actual: self.timer.elapsed(now),
-                    planned: seg.planned,
-                });
-            }
+            let run = &mut self.ledger[i];
+            run.actual = self.timer.elapsed(now);
+            run.outcome = if abandoned {
+                RunOutcome::Abandoned
+            } else if touched {
+                RunOutcome::Completed
+            } else {
+                RunOutcome::Skipped
+            };
+            run.ended_wall_ms = Some(self.last_wall_ms);
         }
     }
 
     fn enter_cue(&mut self, index: Option<usize>, now: Instant, auto_start: bool) -> Vec<Event> {
+        debug_assert!(self.live_run.is_none(), "close the live run before entering a cue");
         self.current_index = index;
         self.timer.reset();
-        if auto_start && index.is_some() {
-            self.timer.start(now);
+        if let Some(seg) = self.current_segment() {
+            // A fresh occurrence: supersedes older runs of this segment by
+            // being newer, without touching them.
+            self.ledger.push(SegmentRun {
+                run_id: RunId::new(),
+                segment_id: seg.id,
+                title: seg.title.clone(),
+                planned: seg.planned,
+                actual: Duration::ZERO,
+                outcome: RunOutcome::Live,
+                started_wall_ms: self.last_wall_ms,
+                ended_wall_ms: None,
+            });
+            self.live_run = Some(self.ledger.len() - 1);
+            if auto_start {
+                self.timer.start(now);
+            }
         }
         vec![Event::CueChanged { index }]
+    }
+
+    /// Like [`Engine::apply`], additionally recording the caller's wall clock
+    /// for ledger stamps. Timing math never uses it.
+    pub fn apply_with_wall(&mut self, cmd: Command, now: Instant, wall_ms: u64) -> Vec<Event> {
+        self.last_wall_ms = wall_ms;
+        self.apply(cmd, now)
     }
 
     /// Apply one command; returns events for the operator activity log.
@@ -167,7 +207,7 @@ impl Engine {
                         self.enter_cue(Some(0), now, self.project.settings.auto_start_on_advance)
                     }
                     Some(i) if i + 1 < total => {
-                        self.freeze_current(now);
+                        self.close_live_run(now, false);
                         self.enter_cue(
                             Some(i + 1),
                             now,
@@ -179,10 +219,11 @@ impl Engine {
             }
             PrevCue => match self.current_index {
                 Some(i) if i > 0 => {
-                    // Going back means "redo": the abandoned segment's progress
-                    // is discarded and the previous segment's record removed.
-                    let prev_id = self.project.rundown.segments[i - 1].id;
-                    self.records.retain(|r| r.segment_id != prev_id);
+                    // Going back abandons the current run (history retained,
+                    // time not counted) and opens a fresh run for the previous
+                    // segment — which supersedes its older completed run
+                    // without deleting it.
+                    self.close_live_run(now, true);
                     self.enter_cue(Some(i - 1), now, false)
                 }
                 _ => vec![],
@@ -197,10 +238,7 @@ impl Engine {
                 {
                     vec![]
                 } else {
-                    self.freeze_current(now);
-                    // Re-running a segment replaces its previous record.
-                    let target_id = self.project.rundown.segments[index].id;
-                    self.records.retain(|r| r.segment_id != target_id);
+                    self.close_live_run(now, false);
                     self.enter_cue(
                         Some(index),
                         now,
@@ -297,9 +335,11 @@ impl Engine {
                     return vec![];
                 };
                 self.project.rundown.segments.remove(i);
-                self.records.retain(|r| r.segment_id != id);
+                // History stays; the segment's runs simply stop counting
+                // toward the diff because the segment left the plan.
                 match self.current_index {
                     Some(cur) if i == cur => {
+                        self.close_live_run(now, true);
                         self.current_index = None;
                         self.timer.reset();
                     }
@@ -322,10 +362,12 @@ impl Engine {
                 vec![Event::RundownChanged]
             }
             SetRundown { rundown } => {
+                // A new show plan starts a new ledger.
                 self.project.rundown = rundown;
                 self.current_index = None;
                 self.timer.reset();
-                self.records.clear();
+                self.ledger.clear();
+                self.live_run = None;
                 vec![Event::RundownChanged, Event::CueChanged { index: None }]
             }
             SetTheme { theme } => {
@@ -393,7 +435,8 @@ impl Engine {
                 self.project = project;
                 self.current_index = None;
                 self.timer.reset();
-                self.records.clear();
+                self.ledger.clear();
+                self.live_run = None;
                 self.message = None;
                 self.blackout = false;
                 self.theme_rev += 1;
@@ -439,9 +482,9 @@ impl Engine {
     }
 
     pub fn diff_ms(&self, now: Instant) -> i64 {
-        compute_diff(
-            &self.records,
-            self.current_segment().map(|s| s.planned),
+        crate::ledger::compute_diff(
+            &self.ledger,
+            &self.project.rundown,
             self.current_segment().map(|_| self.timer.elapsed(now)),
         )
     }
@@ -507,7 +550,7 @@ impl Engine {
         RuntimeState {
             current_index: self.current_index,
             current_segment_id: self.current_segment().map(|s| s.id),
-            records: self.records.clone(),
+            runs: self.ledger.clone(),
             timer_accumulated_ms: self.timer.elapsed(now).as_millis() as u64,
             timer_adjustment_ms: self.timer.adjustment_ms(),
             timer_was_running: self.timer.is_running(),
@@ -530,7 +573,26 @@ impl Engine {
             .or(rs
                 .current_index
                 .filter(|&i| i < self.project.rundown.segments.len()));
-        self.records = rs.records.clone();
+        self.ledger = rs.runs.clone();
+        // Re-link the live run; a Live entry whose segment no longer matches
+        // the restored cue is closed as abandoned — never a dangling fact.
+        self.live_run = None;
+        if let Some(i) = self
+            .ledger
+            .iter()
+            .rposition(|r| r.outcome == RunOutcome::Live)
+        {
+            let matches_current = self
+                .current_segment()
+                .is_some_and(|s| s.id == self.ledger[i].segment_id);
+            if matches_current {
+                self.live_run = Some(i);
+            } else {
+                let run = &mut self.ledger[i];
+                run.outcome = RunOutcome::Abandoned;
+                run.ended_wall_ms = Some(rs.wall_ms);
+            }
+        }
         self.timer = SpeakerTimer::restore(
             Duration::from_millis(rs.timer_accumulated_ms) + gap(rs.timer_was_running),
             rs.timer_adjustment_ms,

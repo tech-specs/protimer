@@ -18,7 +18,7 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) {
     let now = Instant::now();
     let (events, snapshot) = {
         let mut engine = state.engine.lock().unwrap();
-        let events = engine.apply(cmd, now);
+        let events = engine.apply_with_wall(cmd, now, wall_ms());
         (events, engine.snapshot(now, wall_ms()))
     };
     state.mark_dirty();

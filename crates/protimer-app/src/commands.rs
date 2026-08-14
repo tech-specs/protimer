@@ -83,6 +83,12 @@ pub fn get_rundown(state: State<AppState>) -> Rundown {
     state.engine.lock().unwrap().project().rundown.clone()
 }
 
+/// Full append-only run history (post-show reporting, per-segment actuals).
+#[tauri::command]
+pub fn get_run_ledger(state: State<AppState>) -> Vec<protimer_core::SegmentRun> {
+    state.engine.lock().unwrap().ledger().to_vec()
+}
+
 #[tauri::command]
 pub fn list_monitors(app: AppHandle) -> Vec<MonitorInfo> {
     crate::windows::list_monitors(&app)

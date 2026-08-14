@@ -349,7 +349,11 @@ fn snapshot_seq_is_monotonic() {
 
 #[test]
 fn runtime_export_restore_round_trip() {
-    let (mut e, mut c) = engine();
+    // Recovery always pairs the runtime with the MATCHING project (content
+    // identity, see protimer-persist), so segment ids are preserved.
+    let project = project_3seg();
+    let mut e = Engine::new(project.clone());
+    let mut c = Clock::new();
     e.apply(Command::StartTrt, c.now());
     e.apply(Command::StartTimer, c.now());
     c.advance(secs(700));
@@ -362,7 +366,7 @@ fn runtime_export_restore_round_trip() {
     let rs2: RuntimeState = serde_json::from_str(&json).unwrap();
 
     // Fresh engine, same project (as after an app restart + project reload).
-    let mut e2 = Engine::new(project_3seg());
+    let mut e2 = Engine::new(project);
     // Operator opts to include 90s of downtime.
     e2.restore_runtime(&rs2, secs(90));
     let snap = e2.snapshot(c.now(), 0);
@@ -373,6 +377,86 @@ fn runtime_export_restore_round_trip() {
     assert_eq!(snap.diff_ms, 100_000);
     assert!(!snap.timer.running, "clocks come back paused");
     assert!(!snap.trt.running);
+}
+
+#[test]
+fn ledger_preserves_history_across_prev() {
+    use protimer_core::RunOutcome;
+    let (mut e, mut c) = engine();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(650)); // 50 over on "Opening"
+    e.apply(Command::NextCue, c.now());
+    c.advance(secs(30)); // 30s into "Keynote"
+    e.apply(Command::PrevCue, c.now());
+
+    // Nothing was erased: Opening's over-run and Keynote's abandoned 30s are
+    // both still facts, plus the fresh live run for Opening.
+    let ledger = e.ledger();
+    assert_eq!(ledger.len(), 3);
+    assert_eq!(ledger[0].outcome, RunOutcome::Completed);
+    assert_eq!(ledger[0].actual, secs(650));
+    assert_eq!(ledger[1].outcome, RunOutcome::Abandoned);
+    assert_eq!(ledger[1].actual, secs(30), "abandoned time is preserved");
+    assert_eq!(ledger[2].outcome, RunOutcome::Live);
+    // ...but the effective schedule matches the old destructive semantics.
+    assert_eq!(e.snapshot(c.now(), 0).diff_ms, 0);
+}
+
+#[test]
+fn ledger_keeps_both_occurrences_on_rerun() {
+    use protimer_core::RunOutcome;
+    let (mut e, mut c) = engine();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(700));
+    e.apply(Command::NextCue, c.now()); // Opening completed +100
+    e.apply(Command::JumpToIndex { index: 0 }, c.now()); // re-run Opening
+    c.advance(secs(600));
+    e.apply(Command::NextCue, c.now()); // Opening completed again, on time
+
+    let opening_runs: Vec<_> = e
+        .ledger()
+        .iter()
+        .filter(|r| r.title == "Opening")
+        .collect();
+    assert_eq!(opening_runs.len(), 2, "both occurrences are history");
+    assert_eq!(opening_runs[0].actual, secs(700));
+    assert_eq!(opening_runs[1].actual, secs(600));
+    assert!(opening_runs.iter().all(|r| r.outcome == RunOutcome::Completed));
+    // Latest run is effective: +0, not +100.
+    let snap = e.snapshot(c.now(), 0);
+    assert_eq!(snap.diff_ms, 0);
+}
+
+#[test]
+fn ledger_records_skip_outcome() {
+    use protimer_core::RunOutcome;
+    let (mut e, mut c) = engine();
+    let mut p = project_3seg();
+    p.settings.auto_start_on_advance = false;
+    e.apply(Command::LoadProject { project: p }, c.now());
+    e.apply(Command::NextCue, c.now()); // arm Opening, never start it
+    c.advance(secs(5));
+    e.apply(Command::NextCue, c.now()); // advance past untouched
+
+    assert_eq!(e.ledger()[0].outcome, RunOutcome::Skipped);
+    assert_eq!(e.ledger()[0].actual, secs(0));
+    assert_eq!(e.snapshot(c.now(), 0).diff_ms, 0);
+}
+
+#[test]
+fn removed_segment_runs_are_retained_but_not_counted() {
+    let (mut e, mut c) = engine();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(700));
+    e.apply(Command::NextCue, c.now()); // Opening completed +100
+    assert_eq!(e.snapshot(c.now(), 0).diff_ms, 100_000);
+
+    let opening_id = e.project().rundown.segments[0].id;
+    e.apply(Command::RemoveSegment { id: opening_id }, c.now());
+    // The run is still in history...
+    assert!(e.ledger().iter().any(|r| r.title == "Opening"));
+    // ...but the segment left the plan, so it no longer counts.
+    assert_eq!(e.snapshot(c.now(), 0).diff_ms, 0);
 }
 
 #[test]

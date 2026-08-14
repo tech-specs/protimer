@@ -1,4 +1,4 @@
-use crate::rundown::{SegmentRecord, Thresholds};
+use crate::rundown::Thresholds;
 use crate::snapshot::Phase;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -149,32 +149,6 @@ impl ShowClock {
             mode,
         }
     }
-}
-
-/// Schedule diff in ms: positive = behind schedule, negative = ahead.
-///
-/// `diff = Σ completed (actual − planned) + max(0, current_elapsed − current_planned)`
-///
-/// Time a speaker is "under" is not banked until the operator advances the cue —
-/// you can't count time a speaker hasn't given back yet. This makes diff
-/// monotone non-decreasing while a segment runs. Skipped segments (advanced past
-/// with zero elapsed) get no record and contribute nothing: the plan shrinks.
-pub fn compute_diff(
-    records: &[SegmentRecord],
-    current_planned: Option<Duration>,
-    current_elapsed: Option<Duration>,
-) -> i64 {
-    let completed: i64 = records
-        .iter()
-        .map(|r| r.actual.as_millis() as i64 - r.planned.as_millis() as i64)
-        .sum();
-    let current_over = match (current_planned, current_elapsed) {
-        (Some(planned), Some(elapsed)) => {
-            (elapsed.as_millis() as i64 - planned.as_millis() as i64).max(0)
-        }
-        _ => 0,
-    };
-    completed + current_over
 }
 
 /// Engine-side phase so every display agrees on color state.

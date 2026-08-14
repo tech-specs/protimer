@@ -86,6 +86,7 @@ pub fn run() {
             commands::get_snapshot,
             commands::get_config,
             commands::get_rundown,
+            commands::get_run_ledger,
             commands::list_monitors,
             commands::open_output,
             commands::close_output,

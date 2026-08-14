@@ -53,7 +53,11 @@ proptest! {
         let mut last_cue: Option<usize> = None;
         let mut last_running = false;
 
+        let mut last_ledger_len = 0usize;
         for op in ops {
+            // Append-only invariant: no command sequence may shrink history.
+            prop_assert!(engine.ledger().len() >= last_ledger_len);
+            last_ledger_len = engine.ledger().len();
             match op {
                 Op::Start => { engine.apply(Command::StartTimer, now); }
                 Op::Pause => { engine.apply(Command::PauseTimer, now); }

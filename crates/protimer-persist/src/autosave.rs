@@ -162,7 +162,7 @@ mod tests {
         RuntimeState {
             current_index: Some(0),
             current_segment_id: None,
-            records: vec![],
+            runs: vec![],
             timer_accumulated_ms: 30_000,
             timer_adjustment_ms: 0,
             timer_was_running: true,

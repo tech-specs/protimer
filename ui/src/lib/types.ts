@@ -80,6 +80,20 @@ export interface Rundown {
   segments: Segment[];
 }
 
+export type RunOutcome = "live" | "completed" | "abandoned" | "skipped";
+
+/// One occurrence of a segment holding the stage (append-only history).
+export interface SegmentRun {
+  run_id: string;
+  segment_id: string;
+  title: string;
+  planned: number; // ms
+  actual: number; // ms; 0 while live
+  outcome: RunOutcome;
+  started_wall_ms: number;
+  ended_wall_ms: number | null;
+}
+
 export interface MessagePreset {
   text: string;
   flash: boolean;

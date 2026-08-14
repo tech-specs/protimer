@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { dispatch } from "../lib/ipc";
+  import { dispatch, getRunLedger } from "../lib/ipc";
   import { fmtDuration, parseDuration } from "../lib/format";
-  import type { Segment, StateSnapshot } from "../lib/types";
+  import type { Segment, SegmentRun, StateSnapshot } from "../lib/types";
   import { invoke } from "@tauri-apps/api/core";
 
   let {
@@ -18,7 +18,20 @@
   let editDuration = $state("");
   let editNotes = $state("");
 
+  // Effective actual per segment: the LATEST closed run wins (append-only
+  // ledger; live runs excluded — the ticking clock is authoritative).
+  let ledger: SegmentRun[] = $state([]);
+  const actuals = $derived.by(() => {
+    const out = new Map<string, SegmentRun>();
+    for (const run of ledger) {
+      if (run.outcome !== "live") out.set(run.segment_id, run);
+      else out.delete(run.segment_id);
+    }
+    return out;
+  });
+
   let lastRundownKey = "";
+  let lastCueIndex: number | null = -1;
   $effect(() => {
     const key = `${snapshot.cue.total}:${snapshot.seq >> 5}`;
     if (key !== lastRundownKey) {
@@ -26,6 +39,10 @@
       invoke<{ segments: Segment[] }>("get_rundown").then((r) => {
         segments = r.segments;
       });
+    }
+    if (snapshot.cue.index !== lastCueIndex) {
+      lastCueIndex = snapshot.cue.index;
+      getRunLedger().then((runs) => (ledger = runs));
     }
   });
 
@@ -91,7 +108,19 @@
           <span class="title">{seg.title}</span>
           {#if seg.presenter}<span class="muted presenter">{seg.presenter}</span>{/if}
         </span>
-        <span class="mono planned">{fmtDuration(seg.planned)}</span>
+        <span class="mono planned">
+          {fmtDuration(seg.planned)}
+          {#if actuals.get(seg.id)}
+            {@const run = actuals.get(seg.id)!}
+            <span
+              class="actual"
+              class:over={run.outcome === "completed" && run.actual > run.planned}
+              title="actual ({run.outcome})"
+            >
+              {run.outcome === "completed" ? `✓ ${fmtDuration(run.actual)}` : "—"}
+            </span>
+          {/if}
+        </span>
         <span class="state">
           {#if snapshot.cue.index === i}▶{/if}
         </span>
@@ -202,6 +231,18 @@
   .state {
     width: 16px;
     color: var(--green);
+  }
+  .planned {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .actual {
+    font-size: 11px;
+    color: var(--green);
+  }
+  .actual.over {
+    color: var(--red);
   }
   .empty {
     padding: 16px;

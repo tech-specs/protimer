@@ -80,13 +80,3 @@ impl Rundown {
         self.segments.get(index)
     }
 }
-
-/// Actual elapsed time recorded for a segment the operator has advanced past.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SegmentRecord {
-    pub segment_id: SegmentId,
-    #[serde(with = "crate::ms")]
-    pub actual: Duration,
-    #[serde(with = "crate::ms")]
-    pub planned: Duration,
-}

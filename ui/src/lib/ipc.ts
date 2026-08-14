@@ -9,6 +9,7 @@ import type {
   ConfigView,
   MonitorInfo,
   Rundown,
+  SegmentRun,
   StateSnapshot,
 } from "./types";
 
@@ -48,6 +49,7 @@ export function onAutosaveHealth(
 }
 
 export const getSnapshot = () => invoke<StateSnapshot>("get_snapshot");
+export const getRunLedger = () => invoke<SegmentRun[]>("get_run_ledger");
 export const getConfig = () => invoke<ConfigView>("get_config");
 export const listMonitors = () => invoke<MonitorInfo[]>("list_monitors");
 export const openOutput = (windowId: string, monitorIndex: number | null) =>
