@@ -50,7 +50,7 @@
     {#each settings.message_presets as preset, i}
       <button
         title="Key {i + 1}"
-        onclick={() => send(preset.text, preset.flash, preset.auto_clear_ms)}
+        onclick={() => dispatch({ type: "message_preset", n: i + 1 })}
       >
         <span class="key mono">{i + 1}</span>
         {preset.text}

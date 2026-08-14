@@ -49,6 +49,10 @@ pub enum Command {
         #[serde(default)]
         auto_clear_ms: Option<u64>,
     },
+    /// Send preset message `n` (1-based, from project settings). Resolved in
+    /// the engine — the only place the presets authoritatively live — so OSC
+    /// and remote surfaces need no settings knowledge. Unknown n is a no-op.
+    MessagePreset { n: u32 },
     ClearMessage,
     Blackout { on: bool },
     FlashDisplays,

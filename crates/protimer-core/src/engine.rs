@@ -342,6 +342,25 @@ impl Engine {
                 });
                 vec![Event::MessageSet { text }]
             }
+            MessagePreset { n } => {
+                match self
+                    .project
+                    .settings
+                    .message_presets
+                    .get((n as usize).saturating_sub(1))
+                    .cloned()
+                {
+                    Some(preset) => self.apply(
+                        SetMessage {
+                            text: preset.text,
+                            flash: preset.flash,
+                            auto_clear_ms: preset.auto_clear_ms,
+                        },
+                        now,
+                    ),
+                    None => vec![], // unknown preset: no-op, never a crash
+                }
+            }
             ClearMessage => {
                 if self.message.take().is_some() {
                     vec![Event::MessageCleared]

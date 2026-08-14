@@ -18,16 +18,6 @@ use rosc::{OscMessage, OscPacket, OscType};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 
-/// Extra OSC intents that need app-side context to resolve into commands.
-/// OSC goes through the same `RemoteCommandV1` allowlist + bounds as
-/// HTTP/WS — it is a remote surface, not an internal one.
-#[derive(Debug, Clone, PartialEq)]
-pub enum OscIntent {
-    Command(RemoteCommandV1),
-    /// 1-based preset number; the app resolves it against project settings.
-    MessagePreset(u32),
-}
-
 fn arg_i32(msg: &OscMessage, idx: usize) -> Option<i32> {
     match msg.args.get(idx)? {
         OscType::Int(i) => Some(*i),
@@ -45,7 +35,9 @@ fn arg_str(msg: &OscMessage, idx: usize) -> Option<String> {
     }
 }
 
-pub fn translate(msg: &OscMessage) -> Option<OscIntent> {
+/// OSC goes through the same `RemoteCommandV1` allowlist + bounds as
+/// HTTP/WS — it is a remote surface, not an internal one.
+pub fn translate(msg: &OscMessage) -> Option<RemoteCommandV1> {
     use RemoteCommandV1::*;
     let cmd = match msg.addr.as_str() {
         "/protimer/timer/start" => StartTimer,
@@ -68,9 +60,9 @@ pub fn translate(msg: &OscMessage) -> Option<OscIntent> {
             flash: arg_i32(msg, 1).unwrap_or(0) != 0,
             auto_clear_ms: arg_i32(msg, 2).map(|s| s.max(0) as u64 * 1000),
         },
-        "/protimer/message/preset" => {
-            return Some(OscIntent::MessagePreset(arg_i32(msg, 0)?.max(1) as u32))
-        }
+        "/protimer/message/preset" => MessagePreset {
+            n: arg_i32(msg, 0)?.max(1) as u32,
+        },
         "/protimer/message/clear" => ClearMessage,
         "/protimer/display/blackout" => Blackout {
             on: arg_i32(msg, 0)? != 0,
@@ -78,7 +70,7 @@ pub fn translate(msg: &OscMessage) -> Option<OscIntent> {
         "/protimer/display/flash" => FlashDisplays,
         _ => return None,
     };
-    Some(OscIntent::Command(cmd))
+    Some(cmd)
 }
 
 fn flatten(packet: OscPacket, out: &mut Vec<OscMessage>) {
@@ -107,20 +99,12 @@ pub async fn run_osc_listener(
         let mut messages = Vec::new();
         flatten(packet, &mut messages);
         for msg in &messages {
-            match translate(msg) {
-                Some(OscIntent::Command(remote)) => {
-                    // Bounds enforced at the same boundary as HTTP/WS.
-                    let Ok(cmd) = remote.into_command() else {
-                        continue;
-                    };
-                    let _ = cmd_tx.send((cmd, CommandSource::Osc)).await;
-                }
-                Some(OscIntent::MessagePreset(_)) => {
-                    // Needs project context; app layer subscribes via a
-                    // dedicated channel in a later iteration. For now the
-                    // explicit /message/set path covers Companion setups.
-                }
-                None => {}
+            if let Some(remote) = translate(msg) {
+                // Bounds enforced at the same boundary as HTTP/WS.
+                let Ok(cmd) = remote.into_command() else {
+                    continue;
+                };
+                let _ = cmd_tx.send((cmd, CommandSource::Osc)).await;
             }
         }
     }
@@ -141,15 +125,15 @@ mod tests {
     fn transport_addresses() {
         assert_eq!(
             translate(&msg("/protimer/timer/start", vec![])),
-            Some(OscIntent::Command(RemoteCommandV1::StartTimer))
+            Some(RemoteCommandV1::StartTimer)
         );
         assert_eq!(
             translate(&msg("/protimer/timer/toggle", vec![])),
-            Some(OscIntent::Command(RemoteCommandV1::ToggleTimer))
+            Some(RemoteCommandV1::ToggleTimer)
         );
         assert_eq!(
             translate(&msg("/protimer/cue/next", vec![])),
-            Some(OscIntent::Command(RemoteCommandV1::NextCue))
+            Some(RemoteCommandV1::NextCue)
         );
     }
 
@@ -157,12 +141,12 @@ mod tests {
     fn adjust_seconds_to_ms() {
         assert_eq!(
             translate(&msg("/protimer/timer/adjust", vec![OscType::Int(-60)])),
-            Some(OscIntent::Command(RemoteCommandV1::AdjustTimer { delta_ms: -60_000 }))
+            Some(RemoteCommandV1::AdjustTimer { delta_ms: -60_000 })
         );
         // Companion sometimes sends floats.
         assert_eq!(
             translate(&msg("/protimer/timer/adjust", vec![OscType::Float(30.0)])),
-            Some(OscIntent::Command(RemoteCommandV1::AdjustTimer { delta_ms: 30_000 }))
+            Some(RemoteCommandV1::AdjustTimer { delta_ms: 30_000 })
         );
         // Missing arg -> ignored, not a crash.
         assert_eq!(translate(&msg("/protimer/timer/adjust", vec![])), None);
@@ -179,7 +163,7 @@ mod tests {
                     OscType::Int(30)
                 ]
             )),
-            Some(OscIntent::Command(RemoteCommandV1::SetMessage {
+            Some((RemoteCommandV1::SetMessage {
                 text: "WRAP UP".into(),
                 flash: true,
                 auto_clear_ms: Some(30_000),
@@ -190,7 +174,7 @@ mod tests {
                 "/protimer/message/set",
                 vec![OscType::String("HI".into())]
             )),
-            Some(OscIntent::Command(RemoteCommandV1::SetMessage {
+            Some((RemoteCommandV1::SetMessage {
                 text: "HI".into(),
                 flash: false,
                 auto_clear_ms: None,
@@ -199,10 +183,21 @@ mod tests {
     }
 
     #[test]
+    fn message_preset_translates() {
+        assert_eq!(
+            translate(&msg("/protimer/message/preset", vec![OscType::Int(2)])),
+            Some(RemoteCommandV1::MessagePreset { n: 2 })
+        );
+        // Bounds enforced at into_command: preset 99 is rejected there.
+        assert!(RemoteCommandV1::MessagePreset { n: 99 }.into_command().is_err());
+        assert!(RemoteCommandV1::MessagePreset { n: 1 }.into_command().is_ok());
+    }
+
+    #[test]
     fn blackout_and_unknown() {
         assert_eq!(
             translate(&msg("/protimer/display/blackout", vec![OscType::Int(1)])),
-            Some(OscIntent::Command(RemoteCommandV1::Blackout { on: true }))
+            Some((RemoteCommandV1::Blackout { on: true }))
         );
         assert_eq!(translate(&msg("/some/other/thing", vec![])), None);
     }

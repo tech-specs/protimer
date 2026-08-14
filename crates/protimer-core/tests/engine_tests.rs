@@ -595,6 +595,20 @@ fn show_mode_blocks_structural_and_unconfirmed_reset() {
 }
 
 #[test]
+fn message_preset_resolves_from_settings() {
+    let (mut e, c) = engine();
+    // Default presets ship with the project; preset 1 = "PLEASE WRAP UP".
+    e.apply(Command::MessagePreset { n: 1 }, c.now());
+    let snap = e.snapshot(c.now(), 0);
+    let msg = snap.message.expect("preset set a message");
+    assert_eq!(msg.text, "PLEASE WRAP UP");
+    assert!(msg.flash);
+    // Unknown preset: no-op.
+    e.apply(Command::MessagePreset { n: 42 }, c.now());
+    assert!(e.snapshot(c.now(), 0).message.is_some(), "no-op leaves message");
+}
+
+#[test]
 fn builtin_layouts_parse_and_reference_theme_tokens() {
     let layouts = Layout::builtins();
     assert_eq!(layouts.len(), 4);

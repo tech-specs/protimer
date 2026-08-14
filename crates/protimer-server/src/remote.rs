@@ -16,6 +16,7 @@ pub const MAX_MESSAGE_CHARS: usize = 200;
 pub const MAX_ADJUST_MS: i64 = 60 * 60 * 1000; // +/- 1 hour per command
 pub const MAX_AUTO_CLEAR_MS: u64 = 60 * 60 * 1000;
 pub const MAX_JUMP_INDEX: usize = 10_000;
+pub const MAX_PRESET_N: u32 = 9;
 
 /// Allowlisted live-control operations, wire-compatible (same serde tags)
 /// with the corresponding internal commands so existing OSC/HTTP button
@@ -46,6 +47,7 @@ pub enum RemoteCommandV1 {
         #[serde(default)]
         auto_clear_ms: Option<u64>,
     },
+    MessagePreset { n: u32 },
     ClearMessage,
     Blackout { on: bool },
     FlashDisplays,
@@ -108,6 +110,12 @@ impl RemoteCommandV1 {
                     flash,
                     auto_clear_ms,
                 }
+            }
+            R::MessagePreset { n } => {
+                if n == 0 || n > MAX_PRESET_N {
+                    return Err(RemoteError::IndexOutOfRange);
+                }
+                Command::MessagePreset { n }
             }
             R::ClearMessage => Command::ClearMessage,
             R::Blackout { on } => Command::Blackout { on },

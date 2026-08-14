@@ -111,19 +111,9 @@
         break;
       default: {
         const m = /^preset-(\d)$/.exec(resolved.action);
-        if (m && config) {
-          const preset = config.settings.message_presets[Number(m[1]) - 1];
-          if (preset) {
-            dispatch(
-              {
-                type: "set_message",
-                text: preset.text,
-                flash: preset.flash,
-                auto_clear_ms: preset.auto_clear_ms,
-              },
-              "keyboard",
-            );
-          }
+        if (m) {
+          // Resolved authoritatively in the engine (same path as OSC).
+          dispatch({ type: "message_preset", n: Number(m[1]) }, "keyboard");
         }
       }
     }

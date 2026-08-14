@@ -210,6 +210,7 @@ export type Command =
   | { type: "set_trt_mode"; mode: TrtMode }
   | { type: "pause_all" }
   | { type: "set_message"; text: string; flash?: boolean; auto_clear_ms?: number | null }
+  | { type: "message_preset"; n: number }
   | { type: "clear_message" }
   | { type: "blackout"; on: boolean }
   | { type: "flash_displays" }
