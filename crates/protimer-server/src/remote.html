@@ -74,7 +74,7 @@
   </div>
 </div>
 <script>
-let ws, snap = null, pin = null;
+let ws, snap = null, pin = null, ackNote = null, cmdSeq = 0;
 function fmt(ms) {
   const neg = ms < 0 ? "-" : "";
   const t = Math.floor(Math.abs(ms) / 1000);
@@ -83,7 +83,10 @@ function fmt(ms) {
                : `${neg}${Math.floor(t/60)}:${String(s).padStart(2,"0")}`;
 }
 function fmtDiff(ms) { return ms === 0 ? "±0:00" : (ms > 0 ? "+" : "-") + fmt(Math.abs(ms)); }
-function send(cmd) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(cmd)); }
+function send(cmd) {
+  // Client-supplied id: the ack (applied/rejected) comes back matched to it.
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ id: "r" + (++cmdSeq), ...cmd }));
+}
 function sendMsg() {
   const el = document.getElementById("msgtext");
   if (el.value.trim()) { send({type:"set_message",text:el.value.trim(),flash:false}); el.value=""; }
@@ -119,6 +122,20 @@ function connect() {
     if (data.type === "authenticated") {
       document.getElementById("conn").textContent = "● live";
       document.getElementById("conn").style.color = "var(--green)";
+      return;
+    }
+    // Command acks also carry a top-level seq — check type before shape.
+    if (data.type === "ack") {
+      const conn = document.getElementById("conn");
+      if (data.status === "rejected") {
+        conn.textContent = "✗ " + (data.reason ?? "rejected");
+        conn.style.color = "var(--red)";
+        clearTimeout(ackNote);
+        ackNote = setTimeout(() => {
+          conn.textContent = "● live";
+          conn.style.color = "var(--green)";
+        }, 3000);
+      }
       return;
     }
     if (data.seq !== undefined) { snap = data; render(); }
