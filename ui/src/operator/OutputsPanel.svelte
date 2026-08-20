@@ -4,8 +4,10 @@
     dispatch,
     identifyOutputs,
     listMonitors,
+    onDisplayHealth,
     onMonitorsChanged,
     openOutput,
+    type OutputHealth,
   } from "../lib/ipc";
   import type { ConfigView, MonitorInfo } from "../lib/types";
 
@@ -13,6 +15,15 @@
 
   let monitors: MonitorInfo[] = $state([]);
   let chosenMonitor: Record<string, number | null> = $state({});
+  let health: Record<string, OutputHealth> = $state({});
+
+  const HEALTH_LABEL: Record<OutputHealth["status"], string> = {
+    live: "LIVE",
+    stale: "STALE",
+    opening: "OPENING",
+    closed: "CLOSED",
+    monitor_disconnected: "MONITOR LOST",
+  };
 
   async function refresh() {
     monitors = await listMonitors();
@@ -20,9 +31,16 @@
 
   $effect(() => {
     refresh();
-    const un = onMonitorsChanged(refresh);
+    const uns = [
+      onMonitorsChanged(refresh),
+      onDisplayHealth((entries) => {
+        const next: Record<string, OutputHealth> = {};
+        for (const h of entries) next[h.window_id] = h;
+        health = next;
+      }),
+    ];
     return () => {
-      un.then((u) => u());
+      uns.forEach((p) => p.then((u) => u()));
     };
   });
 
@@ -59,6 +77,17 @@
     <div class="output">
       <div class="row head">
         <strong>{output.window_id}</strong>
+        {#if health[output.window_id]}
+          {@const h = health[output.window_id]}
+          <span
+            class="chip {h.status}"
+            title={h.status === "monitor_disconnected"
+              ? "Saved target monitor is not connected — output will not be moved automatically during Show Mode"
+              : h.status === "stale"
+                ? "Display stopped confirming frames"
+                : undefined}>{HEALTH_LABEL[h.status]}</span
+          >
+        {/if}
         <span class="spacer"></span>
         <button
           onclick={() =>
@@ -106,6 +135,28 @@
 </div>
 
 <style>
+  .chip {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    padding: 2px 6px;
+    border-radius: 4px;
+    margin-left: 8px;
+    background: var(--bg-inset);
+    color: var(--fg-muted);
+  }
+  .chip.live {
+    background: color-mix(in srgb, var(--green) 25%, transparent);
+    color: var(--green);
+  }
+  .chip.stale {
+    background: color-mix(in srgb, var(--amber) 25%, transparent);
+    color: var(--amber);
+  }
+  .chip.monitor_disconnected {
+    background: var(--red);
+    color: #fff;
+  }
   .output {
     border: 1px solid var(--border);
     border-radius: 6px;

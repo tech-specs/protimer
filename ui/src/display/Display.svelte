@@ -4,6 +4,7 @@
     assetUrl,
     dispatch,
     displayEscape,
+    displayHeartbeat,
     displayReady,
     getConfig,
     getSnapshot,
@@ -21,6 +22,7 @@
   let ready = false;
   let lastFlashSeq = -1;
   let lastRevs = "";
+  let lastBeatAt = 0;
 
   const layout = $derived.by(() => {
     if (!config) return null;
@@ -47,6 +49,13 @@
     const unsubs = [
       onSnapshot((snap) => {
         snapshot = snap;
+        // Health heartbeat, throttled to ~1 Hz: the operator console judges
+        // this window LIVE/STALE from these self-reports.
+        const now = Date.now();
+        if (ready && now - lastBeatAt >= 1000) {
+          lastBeatAt = now;
+          displayHeartbeat(windowId, snap.seq);
+        }
         // Config (layouts/theme/outputs) is pulled, not pushed at 10 Hz.
         const revs = `${snap.theme_rev}:${snap.layout_rev}`;
         if (revs !== lastRevs) {

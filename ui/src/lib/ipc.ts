@@ -48,6 +48,23 @@ export function onAutosaveHealth(
   return listen<AutosaveHealth>("autosave-health", (e) => cb(e.payload));
 }
 
+export interface OutputHealth {
+  window_id: string;
+  window_open: boolean;
+  ready: boolean;
+  last_seq: number;
+  last_seen_age_ms: number | null;
+  monitor_connected: boolean;
+  layout_id: string;
+  status: "live" | "stale" | "opening" | "closed" | "monitor_disconnected";
+}
+
+export function onDisplayHealth(
+  cb: (health: OutputHealth[]) => void,
+): Promise<UnlistenFn> {
+  return listen<OutputHealth[]>("display-health", (e) => cb(e.payload));
+}
+
 export const getSnapshot = () => invoke<StateSnapshot>("get_snapshot");
 export const getRunLedger = () => invoke<SegmentRun[]>("get_run_ledger");
 export const getConfig = () => invoke<ConfigView>("get_config");
@@ -59,6 +76,8 @@ export const closeOutput = (windowId: string) =>
 export const identifyOutputs = () => invoke<void>("identify_outputs");
 export const displayReady = (windowId: string) =>
   invoke<void>("display_ready", { windowId });
+export const displayHeartbeat = (windowId: string, seq: number) =>
+  invoke<void>("display_heartbeat", { windowId, seq });
 export const displayEscape = (windowId: string) =>
   invoke<void>("display_escape", { windowId });
 

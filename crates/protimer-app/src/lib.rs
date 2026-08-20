@@ -92,6 +92,7 @@ pub fn run() {
             commands::close_output,
             commands::identify_outputs,
             commands::display_ready,
+            commands::display_heartbeat,
             commands::frontend_log,
             commands::open_editor,
             commands::display_escape,
@@ -111,6 +112,7 @@ pub fn run() {
             runtime::spawn_tick_task(app.handle().clone());
             runtime::spawn_autosave_task(app.handle().clone());
             windows::spawn_monitor_watch(app.handle().clone());
+            windows::spawn_display_health_task(app.handle().clone());
             windows::autoopen_from_env(app.handle().clone());
             lan::autostart_from_env(app.handle());
             Ok(())

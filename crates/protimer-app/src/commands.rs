@@ -171,12 +171,45 @@ pub fn open_editor(window: tauri::WebviewWindow, app: AppHandle) -> CmdResult {
 
 #[tauri::command]
 pub fn display_ready(app: AppHandle, window_id: String) {
+    record_beat(&app, &window_id, 0, true);
     if let Some(window) = app.get_webview_window(&window_id) {
         let _ = window.show();
         // Raise above the operator window; on real rigs the display sits on
         // another monitor, so this never hides the console.
         let _ = window.set_focus();
     }
+}
+
+/// Displays self-report render progress (throttled to ~1 Hz webview-side).
+/// A window may only report its OWN heartbeat — the caller label must match
+/// the claimed id, so one webview can't vouch for another's liveness.
+#[tauri::command]
+pub fn display_heartbeat(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    window_id: String,
+    seq: u64,
+) -> CmdResult {
+    if window.label() != window_id {
+        return Err("heartbeat must come from the window it describes".into());
+    }
+    record_beat(&app, &window_id, seq, true);
+    Ok(())
+}
+
+fn record_beat(app: &AppHandle, window_id: &str, seq: u64, ready: bool) {
+    let state = app.state::<AppState>();
+    let mut beats = crate::state::relock(&state.display_beats);
+    let beat = beats
+        .entry(window_id.to_string())
+        .or_insert(crate::state::DisplayBeat {
+            ready,
+            last_seq: seq,
+            last_at: Instant::now(),
+        });
+    beat.ready = beat.ready || ready;
+    beat.last_seq = beat.last_seq.max(seq);
+    beat.last_at = Instant::now();
 }
 
 #[tauri::command]

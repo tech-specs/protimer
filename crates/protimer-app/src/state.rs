@@ -1,9 +1,22 @@
 use protimer_core::{Engine, StateSnapshot};
 use protimer_persist::{Assets, RecoveryData};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Instant;
 use tokio::sync::watch;
+
+/// Liveness record for one output window, updated by the display webview
+/// itself (`display_ready` / `display_heartbeat`). Health is judged from
+/// this, never assumed from window existence alone — a frozen webview still
+/// has a window.
+#[derive(Debug, Clone)]
+pub struct DisplayBeat {
+    pub ready: bool,
+    pub last_seq: u64,
+    pub last_at: Instant,
+}
 
 /// Operator-facing autosave health, emitted on transitions as the
 /// "autosave-health" event. Cleared to Healthy ONLY by a durable success.
@@ -56,6 +69,9 @@ pub struct AppState {
     pub lan_server: Mutex<Option<protimer_server::ServerHandle>>,
     /// Whether the running LAN server was started with a PIN (for status UI).
     pub lan_pin_required: Mutex<bool>,
+    /// Per-output liveness beats keyed by window id (display windows report
+    /// their own render progress). Basis for operator-visible display health.
+    pub display_beats: Mutex<HashMap<String, DisplayBeat>>,
 }
 
 impl AppState {
@@ -71,6 +87,7 @@ impl AppState {
             snap_tx: watch::channel(None).0,
             lan_server: Mutex::new(None),
             lan_pin_required: Mutex::new(false),
+            display_beats: Mutex::new(HashMap::new()),
         }
     }
 }

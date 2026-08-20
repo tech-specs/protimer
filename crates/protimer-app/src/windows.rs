@@ -61,33 +61,65 @@ pub fn list_monitors(app: &AppHandle) -> Vec<MonitorInfo> {
         .collect()
 }
 
+/// How a monitor was chosen — the Show Mode re-homing policy needs to know
+/// whether the saved target actually resolved or we fell back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MonitorChoice {
+    Explicit(usize),
+    /// The project's saved MonitorRef matched a connected monitor.
+    Saved(usize),
+    /// No explicit index and the saved target (if any) is not connected.
+    Fallback(usize),
+}
+
+impl MonitorChoice {
+    fn index(self) -> usize {
+        match self {
+            MonitorChoice::Explicit(i) | MonitorChoice::Saved(i) | MonitorChoice::Fallback(i) => i,
+        }
+    }
+}
+
+/// True when `saved` matches a currently-connected monitor (name first, then
+/// position — projectors lie about names).
+fn monitor_connected(monitors: &[MonitorInfo], saved: &MonitorRef) -> Option<usize> {
+    if let Some(name) = &saved.name {
+        if let Some(m) = monitors.iter().find(|m| m.name.as_ref() == Some(name)) {
+            return Some(m.index);
+        }
+    }
+    monitors
+        .iter()
+        .find(|m| m.position == saved.position)
+        .map(|m| m.index)
+}
+
 /// Choose a monitor for an output: explicit index wins, then the project's
-/// saved MonitorRef (name, then position — projectors lie about names),
-/// then any monitor without a display window, preferring non-primary.
+/// saved MonitorRef, then any monitor without a display window, preferring
+/// non-primary.
 fn pick_monitor(
     monitors: &[MonitorInfo],
     explicit: Option<usize>,
     saved: Option<&MonitorRef>,
-) -> Option<usize> {
+) -> Option<MonitorChoice> {
     if let Some(i) = explicit {
-        return monitors.get(i).map(|m| m.index);
+        return monitors.get(i).map(|m| MonitorChoice::Explicit(m.index));
     }
     if let Some(saved) = saved {
-        if let Some(name) = &saved.name {
-            if let Some(m) = monitors.iter().find(|m| m.name.as_ref() == Some(name)) {
-                return Some(m.index);
-            }
-        }
-        if let Some(m) = monitors.iter().find(|m| m.position == saved.position) {
-            return Some(m.index);
+        if let Some(i) = monitor_connected(monitors, saved) {
+            return Some(MonitorChoice::Saved(i));
         }
     }
     monitors
         .iter()
         .filter(|m| m.in_use_by.is_none())
         .max_by_key(|m| !m.is_primary)
-        .map(|m| m.index)
-        .or(if monitors.is_empty() { None } else { Some(0) })
+        .map(|m| MonitorChoice::Fallback(m.index))
+        .or(if monitors.is_empty() {
+            None
+        } else {
+            Some(MonitorChoice::Fallback(0))
+        })
 }
 
 pub fn open_output(
@@ -105,19 +137,35 @@ pub fn open_output(
     }
 
     let state = app.state::<AppState>();
-    let saved_ref = {
+    let (saved_ref, show_mode) = {
         let engine = crate::state::relock(&state.engine);
-        engine
-            .project()
-            .outputs
-            .iter()
-            .find(|o| o.window_id == window_id)
-            .and_then(|o| o.monitor.clone())
+        (
+            engine
+                .project()
+                .outputs
+                .iter()
+                .find(|o| o.window_id == window_id)
+                .and_then(|o| o.monitor.clone()),
+            engine.show_mode(),
+        )
     };
     let monitors = list_monitors(app);
     let chosen = pick_monitor(&monitors, monitor_index, saved_ref.as_ref())
         .ok_or_else(|| "no monitors detected".to_string())?;
-    let monitor = &monitors[chosen];
+    // Show Mode re-homing policy: if this output has a saved target monitor
+    // that is NOT connected, never silently open it somewhere else (usually
+    // the operator's primary) while armed. The operator must pick a monitor
+    // explicitly — a deliberate act, visible in the log.
+    if show_mode == protimer_core::ShowMode::Show
+        && saved_ref.is_some()
+        && matches!(chosen, MonitorChoice::Fallback(_))
+    {
+        return Err(format!(
+            "{window_id}: target monitor disconnected — refusing to re-home while Show Mode \
+             is armed; reconnect it or choose a monitor explicitly"
+        ));
+    }
+    let monitor = &monitors[chosen.index()];
 
     let url = format!("display.html?window={window_id}");
     let window = WebviewWindowBuilder::new(app, window_id, WebviewUrl::App(url.into()))
@@ -176,6 +224,10 @@ pub fn close_output(app: &AppHandle, window_id: &str) {
         // Destroy (not close): close is intercepted for stray-Alt-F4 safety.
         let _ = window.destroy();
     }
+    // A deliberate close is not a health incident; drop the beat so a later
+    // reopen starts from "opening" instead of inheriting stale liveness.
+    let state = app.state::<AppState>();
+    crate::state::relock(&state.display_beats).remove(window_id);
 }
 
 pub fn identify_outputs(app: &AppHandle) {
@@ -211,6 +263,115 @@ pub fn autoopen_from_env(app: AppHandle) {
     }
 }
 
+/// Snapshot-age beyond which an open, ready display is STALE. Idle shows
+/// still emit at least one frame per second (clock flip), so 3 s means
+/// several consecutive missed frames — a frozen or wedged webview.
+const STALE_AFTER_MS: u64 = 3_000;
+
+/// Operator-facing health for one configured output. Emitted at 1 Hz (on
+/// change) as the "display-health" event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OutputHealth {
+    pub window_id: String,
+    pub window_open: bool,
+    pub ready: bool,
+    pub last_seq: u64,
+    pub last_seen_age_ms: Option<u64>,
+    /// False only when a saved target monitor is not currently connected.
+    pub monitor_connected: bool,
+    pub layout_id: String,
+    /// "live" | "stale" | "opening" | "closed" | "monitor_disconnected"
+    pub status: &'static str,
+}
+
+/// Status precedence, pure so it can be tested: a lost target monitor
+/// outranks everything (the stage is dark or the content is on the wrong
+/// screen); then closed, then not-yet-rendered, then staleness.
+fn health_status(
+    window_open: bool,
+    ready: bool,
+    monitor_connected: bool,
+    last_seen_age_ms: Option<u64>,
+) -> &'static str {
+    if !monitor_connected {
+        "monitor_disconnected"
+    } else if !window_open {
+        "closed"
+    } else if !ready {
+        "opening"
+    } else if last_seen_age_ms.is_none_or(|age| age > STALE_AFTER_MS) {
+        "stale"
+    } else {
+        "live"
+    }
+}
+
+pub fn compute_display_health(app: &AppHandle) -> Vec<OutputHealth> {
+    let state = app.state::<AppState>();
+    let outputs = {
+        let engine = crate::state::relock(&state.engine);
+        engine.project().outputs.clone()
+    };
+    let monitors = list_monitors(app);
+    let beats = crate::state::relock(&state.display_beats).clone();
+    outputs
+        .into_iter()
+        .map(|o| {
+            let window_open = app.get_webview_window(&o.window_id).is_some();
+            let beat = beats.get(&o.window_id);
+            let ready = window_open && beat.is_some_and(|b| b.ready);
+            let last_seen_age_ms = if window_open {
+                beat.map(|b| b.last_at.elapsed().as_millis() as u64)
+            } else {
+                None
+            };
+            let monitor_connected = o
+                .monitor
+                .as_ref()
+                .map(|saved| monitor_connected(&monitors, saved).is_some())
+                .unwrap_or(true);
+            OutputHealth {
+                status: health_status(window_open, ready, monitor_connected, last_seen_age_ms),
+                window_id: o.window_id,
+                window_open,
+                ready,
+                last_seq: beat.map(|b| b.last_seq).unwrap_or(0),
+                last_seen_age_ms,
+                monitor_connected,
+                layout_id: o.layout_id,
+            }
+        })
+        .collect()
+}
+
+/// 1 Hz health evaluation, emitted only on change (status/openness/monitor
+/// transitions — ages tick internally without spamming the event bus).
+pub fn spawn_display_health_task(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        let mut last_sig: Option<Vec<(String, &'static str, bool, String)>> = None;
+        loop {
+            interval.tick().await;
+            let health = compute_display_health(&app);
+            let sig: Vec<_> = health
+                .iter()
+                .map(|h| {
+                    (
+                        h.window_id.clone(),
+                        h.status,
+                        h.monitor_connected,
+                        h.layout_id.clone(),
+                    )
+                })
+                .collect();
+            if last_sig.as_ref() != Some(&sig) {
+                last_sig = Some(sig);
+                let _ = app.emit("display-health", &health);
+            }
+        }
+    });
+}
+
 /// No reliable cross-platform hotplug event exists; poll every 2 s and let
 /// the operator UI react. Never crash, never steal the operator screen.
 pub fn spawn_monitor_watch(app: AppHandle) {
@@ -231,4 +392,81 @@ pub fn spawn_monitor_watch(app: AppHandle) {
             last = Some(sig);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mon(index: usize, name: Option<&str>, position: (i32, i32), primary: bool) -> MonitorInfo {
+        MonitorInfo {
+            index,
+            name: name.map(String::from),
+            position,
+            size: (1920, 1080),
+            scale: 1.0,
+            is_primary: primary,
+            in_use_by: None,
+        }
+    }
+
+    #[test]
+    fn saved_monitor_resolves_by_name_then_position() {
+        let monitors = vec![
+            mon(0, Some("eDP-1"), (0, 0), true),
+            mon(1, Some("HDMI-1"), (1920, 0), false),
+        ];
+        // Name match wins even if position moved.
+        let saved = MonitorRef {
+            name: Some("HDMI-1".into()),
+            position: (99, 99),
+            size: (1920, 1080),
+        };
+        assert_eq!(
+            pick_monitor(&monitors, None, Some(&saved)),
+            Some(MonitorChoice::Saved(1))
+        );
+        // Nameless projector: position match.
+        let saved = MonitorRef {
+            name: None,
+            position: (1920, 0),
+            size: (1920, 1080),
+        };
+        assert_eq!(
+            pick_monitor(&monitors, None, Some(&saved)),
+            Some(MonitorChoice::Saved(1))
+        );
+        // Disconnected target: provenance must say Fallback so Show Mode
+        // policy can refuse the re-home.
+        let saved = MonitorRef {
+            name: Some("DP-3".into()),
+            position: (3840, 0),
+            size: (1920, 1080),
+        };
+        assert!(matches!(
+            pick_monitor(&monitors, None, Some(&saved)),
+            Some(MonitorChoice::Fallback(_))
+        ));
+        // Explicit index always wins.
+        assert_eq!(
+            pick_monitor(&monitors, Some(0), Some(&saved)),
+            Some(MonitorChoice::Explicit(0))
+        );
+    }
+
+    #[test]
+    fn health_status_precedence() {
+        // Monitor loss outranks everything, even a closed window.
+        assert_eq!(health_status(false, false, false, None), "monitor_disconnected");
+        assert_eq!(health_status(true, true, false, Some(0)), "monitor_disconnected");
+        assert_eq!(health_status(false, false, true, None), "closed");
+        assert_eq!(health_status(true, false, true, None), "opening");
+        // Ready but silent past the threshold: stale.
+        assert_eq!(
+            health_status(true, true, true, Some(STALE_AFTER_MS + 1)),
+            "stale"
+        );
+        assert_eq!(health_status(true, true, true, None), "stale");
+        assert_eq!(health_status(true, true, true, Some(500)), "live");
+    }
 }
