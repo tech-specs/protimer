@@ -81,6 +81,32 @@ pub enum Command {
     LoadProject { project: Project },
 }
 
+impl Command {
+    /// True when applying this command mutates the project DOCUMENT
+    /// (rundown/theme/layouts/outputs/settings) rather than only runtime
+    /// show state (clocks, cue position, messages, blackout). Persistence
+    /// uses this to decide between a full project+assets write and a cheap
+    /// runtime-only checkpoint — a timer Start must never cost a re-zip of
+    /// every logo. Exhaustive on purpose: a new command variant must make
+    /// this decision explicitly.
+    pub fn mutates_document(&self) -> bool {
+        use Command::*;
+        match self {
+            StartTimer | PauseTimer | ToggleTimer | ResetTimer { .. } | AdjustTimer { .. }
+            | NextCue | PrevCue | JumpToCue { .. } | JumpToIndex { .. } | StartTrt | PauseTrt
+            | ResetTrt { .. } | PauseAll | SetMessage { .. } | MessagePreset { .. }
+            | ClearMessage | Blackout { .. } | FlashDisplays | SetShowMode { .. } => false,
+            // SetTrtMode also flips the live clock mode, but it persists into
+            // project settings — document.
+            SetTrtMode { .. } | UpsertSegment { .. } | RemoveSegment { .. }
+            | MoveSegment { .. } | SetRundown { .. } | SetTheme { .. }
+            | SetDefaultThresholds { .. } | SetAutoStart { .. } | SetSchedulePolicy { .. }
+            | UpsertLayout { .. } | RemoveLayout { .. } | AssignLayout { .. }
+            | SetOutputs { .. } | LoadProject { .. } => true,
+        }
+    }
+}
+
 /// Where a command came from — logged for backstage accountability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -91,4 +117,53 @@ pub enum CommandSource {
     WebSocket,
     Osc,
     System,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_vs_runtime_classification() {
+        // Transport/live control is runtime-only — a Start/Next/message must
+        // never force a full project+assets write.
+        for cmd in [
+            Command::StartTimer,
+            Command::ToggleTimer,
+            Command::NextCue,
+            Command::AdjustTimer { delta_ms: 60_000 },
+            Command::PauseAll,
+            Command::SetMessage {
+                text: "WRAP".into(),
+                flash: true,
+                auto_clear_ms: None,
+            },
+            Command::MessagePreset { n: 1 },
+            Command::Blackout { on: true },
+            Command::SetShowMode {
+                mode: crate::snapshot::ShowMode::Show,
+            },
+        ] {
+            assert!(!cmd.mutates_document(), "{cmd:?} must be runtime-only");
+        }
+        // Anything that lands in `project` (including settings) is document.
+        for cmd in [
+            Command::SetRundown {
+                rundown: Rundown::default(),
+            },
+            Command::SetAutoStart { on: true },
+            Command::SetSchedulePolicy {
+                policy: SchedulePolicy::FixedSchedule,
+            },
+            Command::SetTrtMode {
+                mode: TrtMode::CountUp,
+            },
+            Command::SetOutputs { outputs: vec![] },
+            Command::LoadProject {
+                project: Project::default(),
+            },
+        ] {
+            assert!(cmd.mutates_document(), "{cmd:?} must be document");
+        }
+    }
 }

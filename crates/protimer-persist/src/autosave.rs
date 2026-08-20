@@ -30,6 +30,15 @@ pub struct RecoveryData {
     pub runtime: Option<RuntimeState>,
 }
 
+/// Content identity of a durably-written project autosave. Runtime
+/// checkpoints are stamped with this so recovery only pairs a runtime with
+/// the exact document it was taken against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectIdentity {
+    pub len: u64,
+    pub crc32: u32,
+}
+
 /// What `runtime.json` actually contains: the engine state plus the content
 /// identity of the project autosave it belongs to.
 #[derive(Debug, Serialize, Deserialize)]
@@ -44,9 +53,12 @@ fn rolling_path(dir: &Path, n: usize) -> PathBuf {
     dir.join(format!("current-{n}.ptshow"))
 }
 
-fn content_identity(path: &Path) -> Option<(u64, u32)> {
+fn content_identity(path: &Path) -> Option<ProjectIdentity> {
     let bytes = std::fs::read(path).ok()?;
-    Some((bytes.len() as u64, crc32(&bytes)))
+    Some(ProjectIdentity {
+        len: bytes.len() as u64,
+        crc32: crc32(&bytes),
+    })
 }
 
 /// Small, dependency-free CRC32 (IEEE). Content *identity*, not security.
@@ -62,14 +74,17 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// Write an autosave: rotate the rolling copies, write the project
+/// Write a FULL autosave: rotate the rolling copies, write the project
 /// container, then the runtime checkpoint stamped with the project's
-/// content identity. Called from a blocking task, debounced by the app.
+/// content identity. Returns that identity so subsequent runtime-only
+/// checkpoints ([`save_runtime_checkpoint`]) can be stamped without
+/// re-reading or re-writing the document. Called from a blocking task,
+/// debounced by the app.
 pub fn save_autosave(
     dir: &Path,
     bundle: &ProjectBundle,
     runtime: &RuntimeState,
-) -> Result<(), PersistError> {
+) -> Result<ProjectIdentity, PersistError> {
     std::fs::create_dir_all(dir)?;
     let current = dir.join(CURRENT);
     if current.exists() {
@@ -82,12 +97,38 @@ pub fn save_autosave(
     }
     save_project(&current, bundle)?;
 
-    let (project_len, project_crc32) = content_identity(&current)
+    let identity = content_identity(&current)
         .ok_or_else(|| PersistError::Invalid("autosave vanished before checkpoint".into()))?;
+    write_checkpoint(dir, runtime, identity)?;
+    Ok(identity)
+}
+
+/// Write ONLY the runtime checkpoint, stamped with the identity of the last
+/// durably-written project autosave. This is the cheap path for live show
+/// mutations (Start/Pause/Next/adjust/messages): no project clone, no asset
+/// re-zip — one small atomic JSON write. The caller guarantees `identity`
+/// came from a successful [`save_autosave`] for the SAME in-memory document;
+/// if the document has changed since, a full save must be used instead.
+/// Recovery keeps its guarantee either way: a stamp matching no on-disk
+/// project degrades to project-only restore, never a mismatched pair.
+pub fn save_runtime_checkpoint(
+    dir: &Path,
+    runtime: &RuntimeState,
+    identity: ProjectIdentity,
+) -> Result<(), PersistError> {
+    std::fs::create_dir_all(dir)?;
+    write_checkpoint(dir, runtime, identity)
+}
+
+fn write_checkpoint(
+    dir: &Path,
+    runtime: &RuntimeState,
+    identity: ProjectIdentity,
+) -> Result<(), PersistError> {
     let checkpoint = RuntimeCheckpoint {
         runtime: runtime.clone(),
-        project_len,
-        project_crc32,
+        project_len: identity.len,
+        project_crc32: identity.crc32,
     };
     let tmp = dir.join(format!("{RUNTIME}.tmp"));
     std::fs::write(&tmp, serde_json::to_string_pretty(&checkpoint)?)?;
@@ -113,7 +154,10 @@ pub fn load_recovery(dir: &Path) -> Option<RecoveryData> {
     // Newest project whose bytes match the checkpoint's identity.
     for path in &candidates {
         if content_identity(path)
-            == Some((checkpoint.project_len, checkpoint.project_crc32))
+            == Some(ProjectIdentity {
+                len: checkpoint.project_len,
+                crc32: checkpoint.project_crc32,
+            })
         {
             if let Ok(bundle) = load_project(path) {
                 return Some(RecoveryData {
@@ -247,6 +291,53 @@ mod tests {
             "runtime must not attach to a non-matching project"
         );
         assert_eq!(rec.bundle.project.meta.name, "old");
+    }
+
+    #[test]
+    fn runtime_only_checkpoint_pairs_with_existing_project() {
+        // The cheap path: full save once, then only runtime checkpoints as
+        // the show progresses. Recovery must restore the project with the
+        // NEWEST runtime, and the project container must not be rewritten.
+        let dir = tempfile::tempdir().unwrap();
+        let identity = save_autosave(dir.path(), &bundle("Live Show"), &runtime(1)).unwrap();
+        let project_bytes = std::fs::read(dir.path().join(CURRENT)).unwrap();
+
+        save_runtime_checkpoint(dir.path(), &runtime(2), identity).unwrap();
+        save_runtime_checkpoint(dir.path(), &runtime(3), identity).unwrap();
+
+        assert_eq!(
+            std::fs::read(dir.path().join(CURRENT)).unwrap(),
+            project_bytes,
+            "runtime checkpoint must not touch the project container"
+        );
+        let rec = load_recovery(dir.path()).unwrap();
+        assert_eq!(rec.bundle.project.meta.name, "Live Show");
+        assert_eq!(rec.runtime.unwrap().generation, 3);
+    }
+
+    #[test]
+    fn runtime_checkpoint_with_stale_identity_degrades_to_project_only() {
+        // A checkpoint stamped against project bytes that no longer exist
+        // anywhere (e.g. the autosave dir was externally replaced) must
+        // never marry its runtime to the different document on disk.
+        let dir = tempfile::tempdir().unwrap();
+        save_autosave(dir.path(), &bundle("Real"), &runtime(1)).unwrap();
+        save_runtime_checkpoint(
+            dir.path(),
+            &runtime(9),
+            ProjectIdentity {
+                len: 12_345,
+                crc32: 0xDEAD_BEEF,
+            },
+        )
+        .unwrap();
+
+        let rec = load_recovery(dir.path()).unwrap();
+        assert_eq!(rec.bundle.project.meta.name, "Real");
+        assert!(
+            rec.runtime.is_none(),
+            "mismatched identity must drop the runtime, not misattach it"
+        );
     }
 
     #[test]

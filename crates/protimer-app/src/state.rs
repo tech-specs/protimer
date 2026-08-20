@@ -31,10 +31,17 @@ impl AutosaveHealth {
 pub struct AppState {
     pub engine: Mutex<Engine>,
     pub assets: Mutex<Assets>,
-    /// Mutation counter (doubles as the autosave generation). The autosave
-    /// task tracks the last durably-saved value and never advances it on a
-    /// failed write, so failures retry without needing another mutation.
-    pub dirty: AtomicU64,
+    /// DOCUMENT mutation counter: project content changed (rundown, theme,
+    /// layouts, outputs, settings, assets). Forces a full project+assets
+    /// autosave. The autosave task tracks the last durably-saved value and
+    /// never advances it on a failed write, so failures retry without
+    /// needing another mutation.
+    pub doc_dirty: AtomicU64,
+    /// RUNTIME mutation counter: live show state changed (clocks, cue,
+    /// messages, blackout). Only requires a cheap runtime-checkpoint write —
+    /// a timer Start must never cost re-zipping every logo. Same
+    /// saved-cursor retry discipline as `doc_dirty`.
+    pub run_dirty: AtomicU64,
     /// Last snapshot emitted to windows, for change-detection at tick time.
     pub last_emitted: Mutex<Option<StateSnapshot>>,
     pub autosave_dir: PathBuf,
@@ -56,7 +63,8 @@ impl AppState {
         Self {
             engine: Mutex::new(Engine::new(Default::default())),
             assets: Mutex::new(Assets::new()),
-            dirty: AtomicU64::new(0),
+            doc_dirty: AtomicU64::new(0),
+            run_dirty: AtomicU64::new(0),
             last_emitted: Mutex::new(None),
             autosave_dir,
             recovery: Mutex::new(None),
@@ -68,8 +76,12 @@ impl AppState {
 }
 
 impl AppState {
-    pub fn mark_dirty(&self) {
-        self.dirty.fetch_add(1, Ordering::Relaxed);
+    pub fn mark_doc_dirty(&self) {
+        self.doc_dirty.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn mark_runtime_dirty(&self) {
+        self.run_dirty.fetch_add(1, Ordering::Relaxed);
     }
 }
 

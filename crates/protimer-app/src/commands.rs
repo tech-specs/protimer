@@ -282,7 +282,8 @@ pub fn upload_logo(
         .lock()
         .unwrap()
         .insert(LOGO_ID.to_string(), bytes);
-    state.mark_dirty();
+    // Assets are part of the document: force a full autosave.
+    state.mark_doc_dirty();
     // Bump layout_rev via the command funnel so every window refetches.
     let outputs = crate::state::relock(&state.engine).project().outputs.clone();
     dispatch_command(&app, Command::SetOutputs { outputs }, CommandSource::System);
@@ -339,6 +340,10 @@ pub fn accept_recovery(
     };
     emit_snapshot(&app, snapshot);
     protimer_persist::clear_recovery(&state.autosave_dir);
+    // The recovered state exists only in memory now (the checkpoint was just
+    // cleared): mark the document dirty so the next autosave tick makes it
+    // durable again instead of waiting for the next operator mutation.
+    state.mark_doc_dirty();
     Ok(())
 }
 

@@ -8,7 +8,10 @@ pub mod csv_io;
 
 use std::collections::BTreeMap;
 
-pub use autosave::{clear_recovery, load_recovery, save_autosave, RecoveryData};
+pub use autosave::{
+    clear_recovery, load_recovery, save_autosave, save_runtime_checkpoint, ProjectIdentity,
+    RecoveryData,
+};
 pub use container::{load_project, save_project, ProjectBundle};
 pub use csv_io::{export_csv, import_csv, parse_duration_field};
 

@@ -23,6 +23,7 @@ pub struct DispatchResult {
 pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) -> DispatchResult {
     let state = app.state::<AppState>();
     let now = Instant::now();
+    let is_doc = cmd.mutates_document();
     let (events, snapshot) = {
         let mut engine = crate::state::relock(&state.engine);
         let events = engine.apply_with_wall(cmd, now, wall_ms());
@@ -33,8 +34,14 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) ->
         _ => None,
     });
     // Rejected commands leave state unchanged; still emit so remotes see seq.
+    // Document mutations force a full project+assets autosave; live-control
+    // mutations only need a cheap runtime checkpoint.
     if rejected.is_none() {
-        state.mark_dirty();
+        if is_doc {
+            state.mark_doc_dirty();
+        } else {
+            state.mark_runtime_dirty();
+        }
     }
     for event in &events {
         log_event(app, event, source);
@@ -154,7 +161,14 @@ pub fn spawn_tick_task(app: AppHandle) {
 
 /// Debounced autosave with retry and operator-visible health.
 ///
-/// The mutation counter is captured before the write and the "saved" cursor
+/// Two write paths, chosen by which mutation counter moved:
+/// - DOCUMENT changed (or no durable document exists yet this session):
+///   full project+assets container write plus runtime checkpoint.
+/// - only RUNTIME changed: a single small atomic `runtime.json` write,
+///   stamped with the identity of the last durable document write. A timer
+///   Start/Pause/Next never re-zips the project or its logos.
+///
+/// Both counters are captured before the write and each "saved" cursor
 /// advances ONLY after durable success, so a failed checkpoint retries on
 /// the next tick without requiring another user mutation. Health transitions
 /// (healthy / delayed / failed) are emitted as "autosave-health" and cleared
@@ -162,36 +176,68 @@ pub fn spawn_tick_task(app: AppHandle) {
 pub fn spawn_autosave_task(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
-        let mut last_saved: u64 = 0;
+        let mut doc_saved: u64 = 0;
+        let mut run_saved: u64 = 0;
+        // Identity of the last durable full save THIS SESSION. Runtime-only
+        // checkpoints may only pair with a document this process wrote; until
+        // the first full save, any change takes the full path.
+        let mut saved_identity: Option<protimer_persist::ProjectIdentity> = None;
         let mut failures: u32 = 0;
         loop {
             interval.tick().await;
             let state = app.state::<AppState>();
-            let generation = state.dirty.load(Ordering::Relaxed);
-            if generation == last_saved {
+            let doc_gen = state.doc_dirty.load(Ordering::Relaxed);
+            let run_gen = state.run_dirty.load(Ordering::Relaxed);
+            if doc_gen == doc_saved && run_gen == run_saved {
                 continue;
             }
-            let (bundle, runtime) = {
+            let need_full = doc_gen != doc_saved || saved_identity.is_none();
+            let dir = state.autosave_dir.clone();
+
+            let export_runtime = |generation: u64| {
                 let engine = crate::state::relock(&state.engine);
-                let assets = crate::state::relock(&state.assets);
                 let mut runtime = engine.export_runtime(Instant::now(), wall_ms());
                 runtime.generation = generation;
-                (
-                    protimer_persist::ProjectBundle {
-                        project: engine.project().clone(),
-                        assets: assets.clone(),
-                    },
-                    runtime,
-                )
+                runtime
             };
-            let dir = state.autosave_dir.clone();
-            let result = tauri::async_runtime::spawn_blocking(move || {
-                protimer_persist::save_autosave(&dir, &bundle, &runtime)
-            })
-            .await;
+
+            let result: Result<
+                Result<Option<protimer_persist::ProjectIdentity>, protimer_persist::PersistError>,
+                _,
+            > = if need_full {
+                let (bundle, runtime) = {
+                    let engine = crate::state::relock(&state.engine);
+                    let assets = crate::state::relock(&state.assets);
+                    let mut runtime = engine.export_runtime(Instant::now(), wall_ms());
+                    runtime.generation = doc_gen + run_gen;
+                    (
+                        protimer_persist::ProjectBundle {
+                            project: engine.project().clone(),
+                            assets: assets.clone(),
+                        },
+                        runtime,
+                    )
+                };
+                tauri::async_runtime::spawn_blocking(move || {
+                    protimer_persist::save_autosave(&dir, &bundle, &runtime).map(Some)
+                })
+                .await
+            } else {
+                let runtime = export_runtime(doc_gen + run_gen);
+                let identity = saved_identity.expect("checked above");
+                tauri::async_runtime::spawn_blocking(move || {
+                    protimer_persist::save_runtime_checkpoint(&dir, &runtime, identity)
+                        .map(|()| None)
+                })
+                .await
+            };
             match result {
-                Ok(Ok(())) => {
-                    last_saved = generation;
+                Ok(Ok(identity)) => {
+                    if let Some(identity) = identity {
+                        saved_identity = Some(identity);
+                        doc_saved = doc_gen;
+                    }
+                    run_saved = run_gen;
                     if failures > 0 {
                         failures = 0;
                         emit_autosave_health(&app, crate::state::AutosaveHealth::healthy());
