@@ -90,6 +90,16 @@ pub struct StateSnapshot {
     /// not pushed at 10 Hz).
     pub theme_rev: u32,
     pub layout_rev: u32,
+    /// Bumps when rundown CONTENT changes (edit/move/remove/replace/project
+    /// load). Operator UIs refetch the segment list exactly then — no
+    /// eventual polling.
+    #[serde(default)]
+    pub rundown_rev: u32,
+    /// Bumps on ANY applied document mutation (rundown, theme, layouts,
+    /// outputs, settings). Explicit freshness signal for editors and
+    /// settings panels.
+    #[serde(default)]
+    pub doc_rev: u32,
     /// Setup vs armed Show Mode (session authority).
     #[serde(default)]
     pub show_mode: ShowMode,

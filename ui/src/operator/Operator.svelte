@@ -30,6 +30,8 @@
   let snapshot: StateSnapshot | null = $state(null);
   let config: ConfigView | null = $state(null);
   let selectedIndex = $state(0);
+  // Stable identity of the selected rundown row — survives edits/moves.
+  let selectedId: string | null = $state(null);
   let logLines: string[] = $state([]);
   let recovery: {
     wall_ms: number;
@@ -54,7 +56,9 @@
     const unsubs = [
       onSnapshot((snap) => {
         snapshot = snap;
-        const revs = `${snap.theme_rev}:${snap.layout_rev}`;
+        // doc_rev covers settings changes that bump neither theme nor
+        // layout revs (schedule policy, auto-start, presets…).
+        const revs = `${snap.theme_rev}:${snap.layout_rev}:${snap.doc_rev}`;
         if (revs !== lastRevs) {
           lastRevs = revs;
           refetchConfig();
@@ -97,7 +101,13 @@
         selectedIndex = Math.min(Math.max(total - 1, 0), selectedIndex + 1);
         break;
       case "jump-selected":
-        dispatch({ type: "jump_to_index", index: selectedIndex }, "keyboard");
+        // Jump by stable id: an edit reordering the rundown between
+        // selection and GO must not send the show to the wrong segment.
+        if (selectedId) {
+          dispatch({ type: "jump_to_cue", id: selectedId }, "keyboard");
+        } else {
+          dispatch({ type: "jump_to_index", index: selectedIndex }, "keyboard");
+        }
         break;
       case "save":
         doSave();
@@ -216,7 +226,7 @@
     </header>
 
     <main>
-      <RundownPanel {snapshot} bind:selectedIndex />
+      <RundownPanel {snapshot} bind:selectedIndex bind:selectedId />
       <div class="center">
         <TransportPanel {snapshot} />
         <MessagePanel {snapshot} settings={config.settings} bind:messageInput />

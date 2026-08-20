@@ -639,3 +639,49 @@ fn builtin_layouts_parse_and_reference_theme_tokens() {
         }
     }
 }
+
+#[test]
+fn revision_counters_signal_freshness_exactly() {
+    let (mut e, clock) = engine();
+    let base = e.snapshot(clock.now(), 0);
+
+    // Runtime commands move NEITHER rev: no spurious refetches at 10 Hz.
+    e.apply(Command::StartTimer, clock.now());
+    e.apply(Command::AdjustTimer { delta_ms: 60_000 }, clock.now());
+    e.apply(Command::NextCue, clock.now());
+    let snap = e.snapshot(clock.now(), 1);
+    assert_eq!(snap.rundown_rev, base.rundown_rev);
+    assert_eq!(snap.doc_rev, base.doc_rev);
+
+    // A rundown edit bumps both.
+    let seg = e.project().rundown.segments[0].clone();
+    e.apply(
+        Command::UpsertSegment {
+            segment: Segment { title: "Renamed".into(), ..seg },
+            at: None,
+        },
+        clock.now(),
+    );
+    let snap2 = e.snapshot(clock.now(), 2);
+    assert_eq!(snap2.rundown_rev, snap.rundown_rev + 1);
+    assert_eq!(snap2.doc_rev, snap.doc_rev + 1);
+
+    // A settings change (no events emitted) still bumps doc_rev — panels
+    // must learn about it without polling — but not rundown_rev.
+    e.apply(Command::SetAutoStart { on: true }, clock.now());
+    let snap3 = e.snapshot(clock.now(), 3);
+    assert_eq!(snap3.rundown_rev, snap2.rundown_rev);
+    assert_eq!(snap3.doc_rev, snap2.doc_rev + 1);
+
+    // Show Mode rejections leave both untouched (state unchanged).
+    e.apply(Command::SetShowMode { mode: ShowMode::Show }, clock.now());
+    let before = e.snapshot(clock.now(), 4);
+    let events = e.apply(
+        Command::SetRundown { rundown: Rundown::default() },
+        clock.now(),
+    );
+    assert!(matches!(events[0], Event::CommandRejected { .. }));
+    let after = e.snapshot(clock.now(), 5);
+    assert_eq!(after.rundown_rev, before.rundown_rev);
+    assert_eq!(after.doc_rev, before.doc_rev);
+}

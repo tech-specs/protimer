@@ -59,6 +59,8 @@ pub struct Engine {
     flash_seq: u64,
     theme_rev: u32,
     layout_rev: u32,
+    rundown_rev: u32,
+    doc_rev: u32,
     seq: u64,
     last_phase: Phase,
     /// Session authority: Setup vs armed Show. Not part of the project doc.
@@ -81,6 +83,8 @@ impl Engine {
             flash_seq: 0,
             theme_rev: 0,
             layout_rev: 0,
+            rundown_rev: 0,
+            doc_rev: 0,
             seq: 0,
             last_phase: Phase::Idle,
             show_mode: ShowMode::Setup,
@@ -209,6 +213,12 @@ impl Engine {
                 }];
             }
         }
+
+        // Explicit freshness: any applied document mutation bumps `doc_rev`
+        // (document commands never recurse into other document commands, so
+        // no double count). Rundown content changes additionally bump
+        // `rundown_rev` below, keyed off the events actually produced.
+        let is_doc = cmd.mutates_document();
 
         let mut events = match cmd {
             StartTimer => {
@@ -524,6 +534,15 @@ impl Engine {
                 vec![Event::ProjectLoaded, Event::CueChanged { index: None }]
             }
         };
+        if is_doc {
+            self.doc_rev += 1;
+        }
+        if events
+            .iter()
+            .any(|e| matches!(e, Event::RundownChanged | Event::ProjectLoaded))
+        {
+            self.rundown_rev += 1;
+        }
         events.extend(self.check_phase(now));
         events
     }
@@ -624,6 +643,8 @@ impl Engine {
             flash_seq: self.flash_seq,
             theme_rev: self.theme_rev,
             layout_rev: self.layout_rev,
+            rundown_rev: self.rundown_rev,
+            doc_rev: self.doc_rev,
             show_mode: self.show_mode,
         }
     }

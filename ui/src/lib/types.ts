@@ -58,6 +58,10 @@ export interface StateSnapshot {
   flash_seq: number;
   theme_rev: number;
   layout_rev: number;
+  /// Bumps when rundown content changes — refetch the segment list then.
+  rundown_rev: number;
+  /// Bumps on any document mutation (rundown/theme/layouts/outputs/settings).
+  doc_rev: number;
   show_mode: ShowMode;
 }
 

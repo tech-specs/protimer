@@ -7,10 +7,15 @@
   let {
     snapshot,
     selectedIndex = $bindable(0),
-  }: { snapshot: StateSnapshot; selectedIndex: number } = $props();
+    selectedId = $bindable(null),
+  }: {
+    snapshot: StateSnapshot;
+    selectedIndex: number;
+    selectedId: string | null;
+  } = $props();
 
   // The rundown itself isn't in the 10 Hz snapshot (it can be large);
-  // fetch it and refresh whenever the cue view changes shape.
+  // fetch it exactly when `rundown_rev` says its content changed.
   let segments: Segment[] = $state([]);
   let editing: Segment | null = $state(null);
   let editTitle = $state("");
@@ -30,20 +35,42 @@
     return out;
   });
 
-  let lastRundownKey = "";
+  let lastRundownRev = -1;
   let lastCueIndex: number | null = -1;
   $effect(() => {
-    const key = `${snapshot.cue.total}:${snapshot.seq >> 5}`;
-    if (key !== lastRundownKey) {
-      lastRundownKey = key;
+    // Explicit freshness: refetch only when the engine says the rundown's
+    // content actually changed (or on first render) — never on a timer.
+    if (snapshot.rundown_rev !== lastRundownRev) {
+      lastRundownRev = snapshot.rundown_rev;
       invoke<{ segments: Segment[] }>("get_rundown").then((r) => {
         segments = r.segments;
+        // Selection is an identity, not a position: follow the selected
+        // segment to wherever the edit moved it; if it was deleted, keep
+        // the nearest position.
+        if (selectedId != null) {
+          const at = segments.findIndex((s) => s.id === selectedId);
+          if (at >= 0) {
+            selectedIndex = at;
+          } else {
+            selectedIndex = Math.min(selectedIndex, Math.max(segments.length - 1, 0));
+            selectedId = segments[selectedIndex]?.id ?? null;
+          }
+        } else {
+          selectedId = segments[selectedIndex]?.id ?? null;
+        }
       });
     }
     if (snapshot.cue.index !== lastCueIndex) {
       lastCueIndex = snapshot.cue.index;
       getRunLedger().then((runs) => (ledger = runs));
     }
+  });
+
+  // Keyboard select-up/down (and clicks) move by position; recapture the
+  // identity every time the position changes.
+  $effect(() => {
+    const id = segments[selectedIndex]?.id ?? null;
+    if (id !== selectedId) selectedId = id;
   });
 
   function startEdit(seg: Segment | null) {
@@ -100,7 +127,7 @@
         role="button"
         tabindex="0"
         onclick={() => (selectedIndex = i)}
-        ondblclick={() => dispatch({ type: "jump_to_index", index: i })}
+        ondblclick={() => dispatch({ type: "jump_to_cue", id: seg.id })}
         onkeydown={(e) => e.key === "Enter" && (selectedIndex = i)}
       >
         <span class="num mono">{i + 1}</span>
@@ -171,7 +198,8 @@
       >
       <button
         disabled={!segments[selectedIndex]}
-        onclick={() => dispatch({ type: "jump_to_index", index: selectedIndex })}
+        onclick={() =>
+          dispatch({ type: "jump_to_cue", id: segments[selectedIndex].id })}
         >GO</button
       >
     </div>

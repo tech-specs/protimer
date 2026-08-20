@@ -124,6 +124,8 @@ fn worth_emitting(prev: &StateSnapshot, next: &StateSnapshot) -> bool {
         || prev.flash_seq != next.flash_seq
         || prev.theme_rev != next.theme_rev
         || prev.layout_rev != next.layout_rev
+        || prev.rundown_rev != next.rundown_rev
+        || prev.doc_rev != next.doc_rev
         || prev.show_mode != next.show_mode
         || prev.clock_ms / 1000 != next.clock_ms / 1000
 }

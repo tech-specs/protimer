@@ -29,6 +29,8 @@ describe("wire contract", () => {
     expect(snap.cue.next?.title).toBe("Q&A");
     expect(snap.message?.text).toBe("SMILE");
     expect(typeof snap.flash_seq).toBe("number");
+    expect(typeof snap.rundown_rev).toBe("number");
+    expect(typeof snap.doc_rev).toBe("number");
     expect(["setup", "show"]).toContain(snap.show_mode);
   });
 
