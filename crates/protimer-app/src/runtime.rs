@@ -47,8 +47,9 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) ->
 pub fn emit_snapshot(app: &AppHandle, snapshot: StateSnapshot) {
     let state = app.state::<AppState>();
     *crate::state::relock(&state.last_emitted) = Some(snapshot.clone());
-    // Same stream for LAN WebSocket clients (no receivers -> cheap no-op).
-    let _ = state.snap_tx.send(snapshot.clone());
+    // Latest-value fan-out for LAN WebSocket clients. `send_replace` always
+    // succeeds even when no WS clients are subscribed yet.
+    let _ = state.snap_tx.send_replace(Some(snapshot.clone()));
     let _ = app.emit("snapshot", &snapshot);
 }
 

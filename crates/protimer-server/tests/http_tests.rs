@@ -4,7 +4,7 @@
 use protimer_core::{Command, CommandSource, Engine, Project, Segment};
 use protimer_server::{start, CommandAck, RemoteRequest, ServerCfg};
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{mpsc, watch};
 
 /// Drain remote requests and reply with synthetic applied acks (seq = 1).
 fn spawn_ack_engine(mut cmd_rx: mpsc::Receiver<RemoteRequest>) -> tokio::task::JoinHandle<()> {
@@ -26,10 +26,10 @@ async fn spawn_server(
 ) -> (
     protimer_server::ServerHandle,
     mpsc::Receiver<RemoteRequest>,
-    broadcast::Sender<protimer_core::StateSnapshot>,
+    watch::Sender<Option<protimer_core::StateSnapshot>>,
 ) {
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
-    let (snap_tx, _) = broadcast::channel(16);
+    let (snap_tx, _) = watch::channel(None);
     let handle = start(
         ServerCfg {
             http_addr: "127.0.0.1:0".parse().unwrap(),
@@ -211,7 +211,7 @@ async fn v1_routes_serve_state_and_commands() {
             }
         }
     });
-    snap_tx.send(sample_snapshot()).unwrap();
+    snap_tx.send_replace(Some(sample_snapshot()));
     tokio::time::sleep(Duration::from_millis(50)).await;
     let (status, _) = http_get(handle.http_addr, "/api/v1/state", None).await;
     assert_eq!(status, 200);
@@ -230,7 +230,7 @@ async fn state_endpoint_serves_latest_snapshot() {
     let (status, _) = http_get(handle.http_addr, "/api/state", None).await;
     assert_eq!(status, 503, "no snapshot yet");
 
-    snap_tx.send(sample_snapshot()).unwrap();
+    snap_tx.send_replace(Some(sample_snapshot()));
     tokio::time::sleep(Duration::from_millis(50)).await;
     let (status, body) = http_get(handle.http_addr, "/api/state", None).await;
     assert_eq!(status, 200);
@@ -241,7 +241,7 @@ async fn state_endpoint_serves_latest_snapshot() {
 #[tokio::test]
 async fn pin_gates_http() {
     let (handle, _cmd_rx, snap_tx) = spawn_server(Some("1234".into()), false).await;
-    snap_tx.send(sample_snapshot()).unwrap();
+    snap_tx.send_replace(Some(sample_snapshot()));
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let (status, _) = http_get(handle.http_addr, "/api/state", None).await;

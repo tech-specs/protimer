@@ -3,7 +3,7 @@ use protimer_persist::{Assets, RecoveryData};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tokio::sync::broadcast;
+use tokio::sync::watch;
 
 /// Operator-facing autosave health, emitted on transitions as the
 /// "autosave-health" event. Cleared to Healthy ONLY by a durable success.
@@ -41,8 +41,10 @@ pub struct AppState {
     /// Recovery data found at startup (unclean previous exit), awaiting the
     /// operator's accept/decline.
     pub recovery: Mutex<Option<RecoveryData>>,
-    /// Snapshot fan-out shared with the LAN server's WebSocket clients.
-    pub snap_tx: broadcast::Sender<StateSnapshot>,
+    /// Latest-value snapshot fan-out for LAN WebSocket clients. Slow clients
+    /// never replay a backlog of stale 100 ms frames — they always observe
+    /// the newest snapshot (`watch` semantics).
+    pub snap_tx: watch::Sender<Option<StateSnapshot>>,
     /// Running LAN server, if the operator enabled it.
     pub lan_server: Mutex<Option<protimer_server::ServerHandle>>,
     /// Whether the running LAN server was started with a PIN (for status UI).
@@ -58,7 +60,7 @@ impl AppState {
             last_emitted: Mutex::new(None),
             autosave_dir,
             recovery: Mutex::new(None),
-            snap_tx: broadcast::channel(16).0,
+            snap_tx: watch::channel(None).0,
             lan_server: Mutex::new(None),
             lan_pin_required: Mutex::new(false),
         }

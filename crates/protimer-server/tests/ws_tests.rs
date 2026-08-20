@@ -7,7 +7,7 @@ use futures_util::{SinkExt, StreamExt};
 use protimer_core::{Command, CommandSource, Engine, Project, Segment};
 use protimer_server::{start, CommandAck, RemoteRequest, ServerCfg, ServerHandle};
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 type WsStream =
@@ -31,10 +31,10 @@ async fn spawn_server(
 ) -> (
     ServerHandle,
     mpsc::Receiver<RemoteRequest>,
-    broadcast::Sender<protimer_core::StateSnapshot>,
+    watch::Sender<Option<protimer_core::StateSnapshot>>,
 ) {
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
-    let (snap_tx, _) = broadcast::channel(16);
+    let (snap_tx, _) = watch::channel(None);
     let handle = start(
         ServerCfg {
             http_addr: "127.0.0.1:0".parse().unwrap(),
@@ -88,7 +88,7 @@ async fn no_pin_authenticates_immediately_and_streams() {
     let first = next_json(&mut ws).await.unwrap();
     assert_eq!(first["type"], "authenticated");
 
-    snap_tx.send(sample_snapshot()).unwrap();
+    snap_tx.send_replace(Some(sample_snapshot()));
     let snap = next_json(&mut ws).await.unwrap();
     assert!(snap["seq"].is_number(), "snapshot flows after auth");
 }
@@ -119,7 +119,7 @@ async fn pin_flow_good_pin_and_command_ack() {
     assert_eq!(ack["id"], "ws-1");
     assert_eq!(ack["seq"], 42);
 
-    snap_tx.send(sample_snapshot()).unwrap();
+    snap_tx.send_replace(Some(sample_snapshot()));
     assert!(next_json(&mut ws).await.unwrap()["seq"].is_number());
 }
 
@@ -144,7 +144,7 @@ async fn bad_pin_gets_auth_failed_and_close() {
 async fn no_state_leaks_and_no_commands_before_auth() {
     let (handle, mut cmd_rx, snap_tx) = spawn_server(Some("1234".into())).await;
     // A snapshot exists before the client connects.
-    snap_tx.send(sample_snapshot()).unwrap();
+    snap_tx.send_replace(Some(sample_snapshot()));
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let mut ws = ws_connect(&handle).await;
@@ -155,7 +155,7 @@ async fn no_state_leaks_and_no_commands_before_auth() {
         .await
         .unwrap();
     // Live snapshots broadcast while unauthenticated must not reach us either.
-    snap_tx.send(sample_snapshot()).unwrap();
+    snap_tx.send_replace(Some(sample_snapshot()));
 
     // The only thing we may see is auth_failed followed by close — never a
     // snapshot (nothing with a seq), and no command reaches the engine.
@@ -225,6 +225,48 @@ async fn reconnect_after_failure_can_succeed() {
     .await
     .unwrap();
     assert_eq!(next_json(&mut ws2).await.unwrap()["type"], "authenticated");
+}
+
+#[tokio::test]
+async fn ws_watch_delivers_latest_not_backlog() {
+    // Slow clients must not replay a queue of stale 100 ms frames: after a
+    // burst of updates, the next observed snapshot is the newest only.
+    let (handle, _cmd_rx, snap_tx) = spawn_server(None).await;
+    let mut ws = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
+
+    let mut project = Project::default();
+    project
+        .rundown
+        .segments
+        .push(Segment::new("Only", Duration::from_secs(60)));
+    let mut engine = Engine::new(project);
+    let now = Instant::now();
+    engine.apply(Command::StartTimer, now);
+
+    // Burst many updates without giving the client time to drain.
+    let mut last_seq = 0u64;
+    for i in 0..20 {
+        let snap = engine.snapshot(now + Duration::from_millis(i * 100), 1_000_000 + i);
+        last_seq = snap.seq;
+        snap_tx.send_replace(Some(snap));
+    }
+    // Brief pause so the WS task can observe the final watch value.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let observed = next_json(&mut ws).await.unwrap();
+    assert_eq!(
+        observed["seq"].as_u64().unwrap(),
+        last_seq,
+        "client must land on the latest seq, not an intermediate frame"
+    );
+    // No further queued snapshots should follow without a new send.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), next_json(&mut ws))
+            .await
+            .is_err(),
+        "watch must not leave a backlog after the latest frame"
+    );
 }
 
 #[tokio::test]

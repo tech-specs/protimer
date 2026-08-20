@@ -55,9 +55,10 @@ in lockstep and paused timers can never drift.
   `PROTIMER_LAN_PIN` auto-start the control server at launch;
   `PROTIMER_AUTO_OPEN=1` reopens configured outputs (kiosk mode)
 
-Roadmap: remote command acknowledgements, draft/preview/publish layouts,
-display health + preflight, bundled installers + signing/notarization CI,
-display-sleep prevention, per-output test patterns, rundown drag-reorder.
+Roadmap: draft/preview/publish layouts, display health + preflight, bundled
+installers + signing/notarization CI, display-sleep prevention, per-output
+test patterns, rundown drag-reorder, split runtime checkpoints from document
+writes.
 
 ## Repository layout
 
