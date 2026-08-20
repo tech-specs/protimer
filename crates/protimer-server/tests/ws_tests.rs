@@ -1,10 +1,11 @@
-//! WebSocket auth-handshake contract tests against a real bound server.
-//! Protocol: auth_required -> authenticate(pin) -> authenticated/auth_failed.
-//! No snapshots and no command processing before authentication.
+//! WebSocket auth-handshake + command-ack contract tests against a real
+//! bound server. Protocol: auth_required -> authenticate(pin) ->
+//! authenticated/auth_failed. No snapshots and no command processing before
+//! authentication. Post-auth commands receive `{"type":"ack",...}`.
 
 use futures_util::{SinkExt, StreamExt};
 use protimer_core::{Command, CommandSource, Engine, Project, Segment};
-use protimer_server::{start, ServerCfg, ServerHandle};
+use protimer_server::{start, CommandAck, RemoteRequest, ServerCfg, ServerHandle};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 use tokio_tungstenite::tungstenite::Message;
@@ -12,11 +13,24 @@ use tokio_tungstenite::tungstenite::Message;
 type WsStream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+fn spawn_ack_engine(mut cmd_rx: mpsc::Receiver<RemoteRequest>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(req) = cmd_rx.recv().await {
+            if let Some(reply) = req.reply {
+                let _ = reply.send(CommandAck::Applied {
+                    id: req.id,
+                    seq: 42,
+                });
+            }
+        }
+    })
+}
+
 async fn spawn_server(
     pin: Option<String>,
 ) -> (
     ServerHandle,
-    mpsc::Receiver<(Command, CommandSource)>,
+    mpsc::Receiver<RemoteRequest>,
     broadcast::Sender<protimer_core::StateSnapshot>,
 ) {
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
@@ -80,8 +94,9 @@ async fn no_pin_authenticates_immediately_and_streams() {
 }
 
 #[tokio::test]
-async fn pin_flow_good_pin() {
-    let (handle, mut cmd_rx, snap_tx) = spawn_server(Some("1234".into())).await;
+async fn pin_flow_good_pin_and_command_ack() {
+    let (handle, cmd_rx, snap_tx) = spawn_server(Some("1234".into())).await;
+    spawn_ack_engine(cmd_rx);
     let mut ws = ws_connect(&handle).await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
 
@@ -92,13 +107,17 @@ async fn pin_flow_good_pin() {
     .unwrap();
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
 
-    // Commands and snapshots flow after auth.
-    ws.send(Message::Text(r#"{"type":"next_cue"}"#.into()))
-        .await
-        .unwrap();
-    let (cmd, source) = cmd_rx.recv().await.unwrap();
-    assert!(matches!(cmd, Command::NextCue));
-    assert_eq!(source, CommandSource::WebSocket);
+    // Commands receive an authoritative ack; snapshots still flow.
+    ws.send(Message::Text(
+        r#"{"id":"ws-1","type":"next_cue"}"#.into(),
+    ))
+    .await
+    .unwrap();
+    let ack = next_json(&mut ws).await.unwrap();
+    assert_eq!(ack["type"], "ack");
+    assert_eq!(ack["status"], "applied");
+    assert_eq!(ack["id"], "ws-1");
+    assert_eq!(ack["seq"], 42);
 
     snap_tx.send(sample_snapshot()).unwrap();
     assert!(next_json(&mut ws).await.unwrap()["seq"].is_number());
@@ -115,7 +134,10 @@ async fn bad_pin_gets_auth_failed_and_close() {
     .await
     .unwrap();
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_failed");
-    assert!(next_json(&mut ws).await.is_none(), "socket closes after failure");
+    assert!(
+        next_json(&mut ws).await.is_none(),
+        "socket closes after failure"
+    );
 }
 
 #[tokio::test]
@@ -164,7 +186,8 @@ async fn silent_client_times_out() {
 
 #[tokio::test]
 async fn header_preauth_still_works_for_programmatic_clients() {
-    let (handle, mut cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    let (handle, cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    spawn_ack_engine(cmd_rx);
     let url = format!("ws://{}/ws/v1", handle.http_addr);
     let mut request = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
         url.as_str(),
@@ -178,8 +201,9 @@ async fn header_preauth_still_works_for_programmatic_clients() {
     ws.send(Message::Text(r#"{"type":"flash_displays"}"#.into()))
         .await
         .unwrap();
-    let (cmd, _) = cmd_rx.recv().await.unwrap();
-    assert!(matches!(cmd, Command::FlashDisplays));
+    let ack = next_json(&mut ws).await.unwrap();
+    assert_eq!(ack["type"], "ack");
+    assert_eq!(ack["status"], "applied");
 }
 
 #[tokio::test]
@@ -201,4 +225,31 @@ async fn reconnect_after_failure_can_succeed() {
     .await
     .unwrap();
     assert_eq!(next_json(&mut ws2).await.unwrap()["type"], "authenticated");
+}
+
+#[tokio::test]
+async fn ws_rejected_ack_surfaces_engine_reason() {
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(None).await;
+    tokio::spawn(async move {
+        while let Some(req) = cmd_rx.recv().await {
+            assert_eq!(req.source, CommandSource::WebSocket);
+            if let Some(reply) = req.reply {
+                let _ = reply.send(CommandAck::Rejected {
+                    id: req.id,
+                    reason: "show mode blocks structural edits".into(),
+                    seq: 9,
+                });
+            }
+        }
+    });
+    let mut ws = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
+    ws.send(Message::Text(r#"{"id":"x","type":"pause_all"}"#.into()))
+        .await
+        .unwrap();
+    let ack = next_json(&mut ws).await.unwrap();
+    assert_eq!(ack["type"], "ack");
+    assert_eq!(ack["status"], "rejected");
+    assert_eq!(ack["reason"], "show mode blocks structural edits");
+    assert_eq!(ack["seq"], 9);
 }

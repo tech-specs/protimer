@@ -120,12 +120,28 @@ async fn start_lan_server_inner(
     let pin_required = pin.is_some();
 
     // Remote commands funnel through the same dispatch as every other surface.
-    let (cmd_tx, mut cmd_rx) = mpsc::channel(64);
+    // HTTP/WS requests carry a oneshot so the transport can return an
+    // authoritative applied/rejected ack with the resulting snapshot seq.
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<protimer_server::RemoteRequest>(64);
     {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            while let Some((cmd, source)) = cmd_rx.recv().await {
-                dispatch_command(&app, cmd, source);
+            while let Some(req) = cmd_rx.recv().await {
+                let result = dispatch_command(&app, req.command, req.source);
+                if let Some(reply) = req.reply {
+                    let ack = match result.rejected {
+                        None => protimer_server::CommandAck::Applied {
+                            id: req.id,
+                            seq: result.seq,
+                        },
+                        Some(reason) => protimer_server::CommandAck::Rejected {
+                            id: req.id,
+                            reason,
+                            seq: result.seq,
+                        },
+                    };
+                    let _ = reply.send(ack);
+                }
             }
         });
     }

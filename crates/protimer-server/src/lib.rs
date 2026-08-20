@@ -2,32 +2,38 @@
 //!
 //! Fully offline by design — this is the only network surface in ProTimer,
 //! it binds a closed-venue LAN, is OFF by default, and only ever *hosts*.
-//! Never sees Tauri: construction takes an mpsc command sender and a
+//! Never sees Tauri: construction takes a remote-request sender and a
 //! broadcast snapshot receiver, so every remote command converges on the
 //! same engine funnel as the operator UI and keyboard.
+//!
+//! HTTP/WS await an authoritative applied/rejected ack (with snapshot seq)
+//! from the engine; transport acceptance alone is never treated as success.
 
+pub mod ack;
 pub mod osc;
 pub mod remote;
 mod remote_ui;
 
+pub use ack::{CommandAck, RemoteCmdTx, RemoteRequest, ACK_TIMEOUT};
 pub use remote::{RemoteCommandV1, RemoteError};
 
+use ack::make_request;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::Router;
-use protimer_core::{Command, CommandSource, StateSnapshot};
+use protimer_core::{CommandSource, StateSnapshot};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use tokio::sync::{broadcast, mpsc};
 
 /// Poison-recovering lock: a panicked holder must never take down the LAN
 /// surface mid-show (see the same policy in the app crate).
 fn relock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
-use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 #[derive(Debug, Clone)]
@@ -55,7 +61,7 @@ impl ServerCfg {
 
 #[derive(Clone)]
 struct ServerState {
-    cmd_tx: mpsc::Sender<(Command, CommandSource)>,
+    cmd_tx: mpsc::Sender<RemoteRequest>,
     snap_tx: broadcast::Sender<StateSnapshot>,
     latest: Arc<Mutex<Option<StateSnapshot>>>,
     pin: Option<String>,
@@ -86,7 +92,7 @@ impl Drop for ServerHandle {
 /// can surface the real port), then serves until the handle is dropped.
 pub async fn start(
     cfg: ServerCfg,
-    cmd_tx: mpsc::Sender<(Command, CommandSource)>,
+    cmd_tx: mpsc::Sender<RemoteRequest>,
     snap_tx: broadcast::Sender<StateSnapshot>,
 ) -> std::io::Result<ServerHandle> {
     let state = ServerState {
@@ -177,6 +183,14 @@ async fn get_state(State(state): State<ServerState>, headers: HeaderMap) -> impl
     }
 }
 
+fn ack_http_response(ack: CommandAck) -> axum::response::Response {
+    let status = match &ack {
+        CommandAck::Applied { .. } => StatusCode::OK,
+        CommandAck::Rejected { .. } => StatusCode::CONFLICT,
+    };
+    (status, axum::Json(ack)).into_response()
+}
+
 async fn post_command(
     State(state): State<ServerState>,
     headers: HeaderMap,
@@ -185,12 +199,27 @@ async fn post_command(
     if !pin_ok(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
     }
-    match remote::parse_remote_json(&body) {
-        Ok(cmd) => {
-            let _ = state.cmd_tx.send((cmd, CommandSource::HttpApi)).await;
-            (StatusCode::ACCEPTED, "ok").into_response()
-        }
-        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    let (id, cmd) = match remote::parse_remote_json_with_id(&body) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let (req, rx) = make_request(id, cmd, CommandSource::HttpApi, true);
+    let rx = rx.expect("want_reply=true");
+    if state.cmd_tx.send(req).await.is_err() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "engine command channel closed",
+        )
+            .into_response();
+    }
+    match tokio::time::timeout(ACK_TIMEOUT, rx).await {
+        Ok(Ok(ack)) => ack_http_response(ack),
+        Ok(Err(_)) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "engine dropped ack without reply",
+        )
+            .into_response(),
+        Err(_) => (StatusCode::GATEWAY_TIMEOUT, "engine ack timed out").into_response(),
     }
 }
 
@@ -278,6 +307,9 @@ async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
     // Simple per-connection rate limit: rolling one-second window.
     let mut window_start = tokio::time::Instant::now();
     let mut window_count: u32 = 0;
+    // Engine acks arrive on a side channel so snapshot fanout is never stalled
+    // waiting on a oneshot.
+    let (ack_out_tx, mut ack_out_rx) = mpsc::channel::<CommandAck>(64);
 
     loop {
         tokio::select! {
@@ -291,6 +323,18 @@ async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(broadcast::error::RecvError::Closed) => return,
             },
+            ack = ack_out_rx.recv() => match ack {
+                Some(ack) => {
+                    if socket
+                        .send(Message::Text(ack.to_ws_json().into()))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                None => return,
+            },
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(text))) => {
                     let now = tokio::time::Instant::now();
@@ -302,8 +346,22 @@ async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
                     if window_count > MAX_COMMANDS_PER_SEC {
                         continue; // drop excess; keep the stream alive
                     }
-                    if let Ok(cmd) = remote::parse_remote_json(&text) {
-                        let _ = state.cmd_tx.send((cmd, CommandSource::WebSocket)).await;
+                    if let Ok((id, cmd)) = remote::parse_remote_json_with_id(&text) {
+                        let (req, rx) = make_request(id, cmd, CommandSource::WebSocket, true);
+                        if state.cmd_tx.send(req).await.is_err() {
+                            return;
+                        }
+                        if let Some(rx) = rx {
+                            let ack_out_tx = ack_out_tx.clone();
+                            tokio::spawn(async move {
+                                match tokio::time::timeout(ACK_TIMEOUT, rx).await {
+                                    Ok(Ok(ack)) => {
+                                        let _ = ack_out_tx.send(ack).await;
+                                    }
+                                    _ => {} // timeout / dropped: client can retry
+                                }
+                            });
+                        }
                     }
                 }
                 Some(Ok(Message::Close(_))) | None => return,

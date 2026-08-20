@@ -47,7 +47,10 @@ in lockstep and paused timers can never drift.
   API, and a Bitfocus-Companion-friendly OSC surface
   (`/protimer/timer/start`, `/protimer/cue/next`, `/protimer/message/set` …)
   on ports 4590/4591. Optional PIN; every remote command is attributed by
-  source in the operator activity log.
+  source in the operator activity log. HTTP/WS return an authoritative
+  applied/rejected ack (optional client `id`, resulting snapshot `seq`) —
+  transport acceptance alone is never treated as engine success. OSC remains
+  fire-and-forget UDP.
 - **Headless/rack options** — `PROTIMER_LAN_PORT` / `PROTIMER_OSC_PORT` /
   `PROTIMER_LAN_PIN` auto-start the control server at launch;
   `PROTIMER_AUTO_OPEN=1` reopens configured outputs (kiosk mode)

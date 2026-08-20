@@ -127,9 +127,24 @@ impl RemoteCommandV1 {
 /// Parse + validate + translate one remote JSON payload. Unknown or
 /// non-allowlisted `type` tags fail parsing.
 pub fn parse_remote_json(body: &str) -> Result<Command, String> {
-    let remote: RemoteCommandV1 =
+    parse_remote_json_with_id(body).map(|(_, cmd)| cmd)
+}
+
+/// Like [`parse_remote_json`], also extracting an optional client `id`
+/// (max 128 chars). Extra fields including `id` do not grant authority —
+/// only the `type` tag selects the allowlisted operation.
+pub fn parse_remote_json_with_id(body: &str) -> Result<(Option<String>, Command), String> {
+    let value: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("not an allowed remote command: {e}"))?;
-    remote.into_command().map_err(|e| e.to_string())
+    let id = value
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty() && s.len() <= 128);
+    let remote: RemoteCommandV1 = serde_json::from_value(value)
+        .map_err(|e| format!("not an allowed remote command: {e}"))?;
+    let cmd = remote.into_command().map_err(|e| e.to_string())?;
+    Ok((id, cmd))
 }
 
 #[cfg(test)]
@@ -201,5 +216,20 @@ mod tests {
             parse_remote_json(r#"{"type":"start_timer","sneaky":"payload"}"#).unwrap(),
             Command::StartTimer
         );
+    }
+
+    #[test]
+    fn optional_client_id_is_extracted() {
+        let (id, cmd) =
+            parse_remote_json_with_id(r#"{"id":"btn-7","type":"start_timer"}"#).unwrap();
+        assert_eq!(id.as_deref(), Some("btn-7"));
+        assert_eq!(cmd, Command::StartTimer);
+        // Oversized ids are ignored (server will mint one).
+        let (id, _) = parse_remote_json_with_id(&format!(
+            r#"{{"id":"{}","type":"start_timer"}}"#,
+            "x".repeat(200)
+        ))
+        .unwrap();
+        assert!(id.is_none());
     }
 }

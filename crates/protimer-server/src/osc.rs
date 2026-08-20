@@ -12,8 +12,9 @@
 //! /protimer/display/blackout <i32 0|1>
 //! /protimer/display/flash
 
+use crate::ack::{make_request, RemoteRequest};
 use crate::remote::RemoteCommandV1;
-use protimer_core::{Command, CommandSource};
+use protimer_core::CommandSource;
 use rosc::{OscMessage, OscPacket, OscType};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
@@ -84,10 +85,7 @@ fn flatten(packet: OscPacket, out: &mut Vec<OscMessage>) {
     }
 }
 
-pub async fn run_osc_listener(
-    socket: UdpSocket,
-    cmd_tx: mpsc::Sender<(Command, CommandSource)>,
-) {
+pub async fn run_osc_listener(socket: UdpSocket, cmd_tx: mpsc::Sender<RemoteRequest>) {
     let mut buf = vec![0u8; 65_536];
     loop {
         let Ok((len, _peer)) = socket.recv_from(&mut buf).await else {
@@ -104,7 +102,9 @@ pub async fn run_osc_listener(
                 let Ok(cmd) = remote.into_command() else {
                     continue;
                 };
-                let _ = cmd_tx.send((cmd, CommandSource::Osc)).await;
+                // OSC is fire-and-forget (UDP); no ack reply path.
+                let (req, _) = make_request(None, cmd, CommandSource::Osc, false);
+                let _ = cmd_tx.send(req).await;
             }
         }
     }

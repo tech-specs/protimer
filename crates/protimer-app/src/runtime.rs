@@ -10,10 +10,17 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
+/// Result of applying a command through the funnel — used for remote acks.
+#[derive(Debug, Clone)]
+pub struct DispatchResult {
+    pub seq: u64,
+    pub rejected: Option<String>,
+}
+
 /// Apply a command through the one funnel every control surface uses.
 /// Emits the resulting events to the operator log and pushes a fresh
 /// snapshot immediately so button presses feel instant.
-pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) {
+pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) -> DispatchResult {
     let state = app.state::<AppState>();
     let now = Instant::now();
     let (events, snapshot) = {
@@ -21,11 +28,20 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) {
         let events = engine.apply_with_wall(cmd, now, wall_ms());
         (events, engine.snapshot(now, wall_ms()))
     };
-    state.mark_dirty();
+    let rejected = events.iter().find_map(|e| match e {
+        Event::CommandRejected { reason } => Some(reason.clone()),
+        _ => None,
+    });
+    // Rejected commands leave state unchanged; still emit so remotes see seq.
+    if rejected.is_none() {
+        state.mark_dirty();
+    }
     for event in &events {
         log_event(app, event, source);
     }
+    let seq = snapshot.seq;
     emit_snapshot(app, snapshot);
+    DispatchResult { seq, rejected }
 }
 
 pub fn emit_snapshot(app: &AppHandle, snapshot: StateSnapshot) {
