@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "display",
+  "description": "Confidence-monitor outputs: render/listen only (no dialog plugin; sensitive commands additionally validate the caller window in Rust)",
+  "windows": [
+    "display-*"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

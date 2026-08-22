@@ -1,2 +1,100 @@
-# protimer
-A pro speaker timer for event professionals.
+# ProTimer
+
+A professional speaker timer for event professionals: rundown-driven speaker
+countdowns, TRT (total run time) with count-up / count-down / schedule-diff,
+operator messaging, and multi-monitor confidence-display output — fully
+offline, in a single self-contained desktop app.
+
+Built with **Rust** (authoritative timing core) and **Tauri 2** (thin webview
+UI). The UI never owns time or show state: a monotonic-clock engine in Rust
+pushes ~10 Hz state snapshots to every display, so all monitors flip seconds
+in lockstep and paused timers can never drift.
+
+## Features (Phase 1)
+
+- **Rundown / cue list** — segments with title, presenter, allotted time and
+  notes; next/prev/jump; auto-start on advance; CSV import/export tolerant of
+  real-world producer spreadsheets (BOM, CRLF, quoted commas, `45`, `5:00`,
+  `1h30m` durations)
+- **Speaker timer** — green/amber/red thresholds (per-show default and
+  per-segment override), negative counting + flash in overtime, live ±time
+  adjustments that extend remaining without corrupting the schedule math
+- **TRT & schedule diff** — total run time counting up or down from a target;
+  schedule diff (`+behind / −ahead`) with explicit **Flexible rundown**
+  (default) vs **Fixed schedule** policy for skips/jumps; under-runs banked
+  only when the operator advances
+- **Show Mode** — arm the show to block structural edits, project load,
+  layout/output changes, and unconfirmed resets in Rust (not only the UI);
+  live transport and messaging stay immediate; Pause All on the transport bar
+- **Messaging** — preset buttons (keys 1–9) + free text to the confidence
+  monitors, optional flashing and auto-clear; blackout and flash-displays
+- **Multi-display** — one fullscreen output per monitor, each with its own
+  layout (stage countdown vs producer TRT view); fixed 1920×1080 design
+  canvas scaled to any resolution, so a single output into a distribution
+  amplifier works identically; monitor hotplug detection and Identify
+- **Branding** — theme color tokens and logo upload, embedded in the project
+- **Show safety** — `.ptshow` project files (zip container, atomic writes),
+  rolling autosaves, crash recovery that restores cue position, actuals and
+  clocks (optionally counting the downtime), close-request interception on
+  output windows
+- **Keyboard-first operation** — Space start/pause, ←/→ cues, ± adjust,
+  B blackout, F flash, M message, 1–9 presets, Ctrl/Cmd+S save
+- **WYSIWYG layout editor** — drag/resize/snap components on the 1920×1080
+  canvas with a live preview fed by the running show; duplicate a built-in
+  or start blank, style with theme tokens, save and assign to any output
+- **LAN remote + OSC** — off by default; when enabled, serves a
+  self-contained browser remote (phone/tablet on the venue AP), a REST/WS
+  API, and a Bitfocus-Companion-friendly OSC surface
+  (`/protimer/timer/start`, `/protimer/cue/next`, `/protimer/message/set` …)
+  on ports 4590/4591. Optional PIN; every remote command is attributed by
+  source in the operator activity log. HTTP/WS return an authoritative
+  applied/rejected ack (optional client `id`, resulting snapshot `seq`) —
+  transport acceptance alone is never treated as engine success. OSC remains
+  fire-and-forget UDP.
+- **Headless/rack options** — `PROTIMER_LAN_PORT` / `PROTIMER_OSC_PORT` /
+  `PROTIMER_LAN_PIN` auto-start the control server at launch;
+  `PROTIMER_AUTO_OPEN=1` reopens configured outputs (kiosk mode)
+
+Roadmap: draft/preview/publish layouts, display health + preflight, bundled
+installers + signing/notarization CI, display-sleep prevention, per-output
+test patterns, rundown drag-reorder, split runtime checkpoints from document
+writes.
+
+## Repository layout
+
+```
+crates/protimer-core      Pure domain: timer engine, rundown, layouts, wire types.
+                          No I/O, no async — deterministic and fully unit-tested.
+crates/protimer-persist   .ptshow container, CSV, autosave/recovery (all disk I/O).
+crates/protimer-server    Phase 2: axum HTTP/WS + OSC LAN control.
+crates/protimer-app       Tauri 2 shell: engine actor, IPC commands, windows.
+ui/                       Svelte 5 + Vite multi-page frontend:
+                          operator console, display renderer (shared canvas).
+```
+
+## Building
+
+Prerequisites: Rust (stable), Node 20+, and on Linux the Tauri WebKit deps:
+
+```sh
+sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libayatana-appindicator3-dev librsvg2-dev   # Debian/Ubuntu
+```
+
+```sh
+cd ui && npm install && npm run build && cd ..
+cargo test --workspace          # engine, persistence, wire-contract tests
+cargo run -p protimer-app       # run the app
+```
+
+Dev mode with hot reload: `cargo tauri dev` (requires `cargo install tauri-cli`).
+
+Wire-format golden fixtures are checked from both sides: `cargo test` verifies
+the Rust serialization, `cd ui && npm test` parses the same fixtures against
+the TypeScript mirrors. Regenerate after intentional changes with
+`UPDATE_GOLDENS=1 cargo test -p protimer-core`.
+
+## Linux display note
+
+If you see rendering flicker on fullscreen outputs with certain GPU drivers,
+launch with `WEBKIT_DISABLE_COMPOSITING_MODE=1` as a troubleshooting flag.

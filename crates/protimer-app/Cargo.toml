@@ -1,0 +1,26 @@
+[package]
+name = "protimer-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ProTimer — professional speaker timer for live events"
+
+[lib]
+name = "protimer_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+protimer-core = { path = "../protimer-core" }
+protimer-persist = { path = "../protimer-persist" }
+protimer-server = { path = "../protimer-server" }
+local-ip-address = "0.6"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+dirs = "6"

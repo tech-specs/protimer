@@ -1,0 +1,6 @@
+{
+  "type": "set_message",
+  "text": "PLEASE WRAP UP",
+  "flash": true,
+  "auto_clear_ms": 30000
+}

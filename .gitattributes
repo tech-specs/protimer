@@ -1,0 +1,9 @@
+# Golden wire fixtures are compared byte-for-byte in tests; never let
+# autocrlf rewrite them on Windows checkouts.
+crates/protimer-core/tests/fixtures/** text eol=lf
+*.json text eol=lf
+*.rs text eol=lf
+*.ts text eol=lf
+*.svelte text eol=lf
+*.ico binary
+*.png binary

@@ -1,0 +1,30 @@
+use crate::snapshot::Phase;
+use serde::{Deserialize, Serialize};
+
+/// Notable state transitions, surfaced in the operator activity log.
+/// Display state itself travels in `StateSnapshot`, not events.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    TimerStarted,
+    TimerPaused,
+    TimerReset,
+    TimerAdjusted { delta_ms: i64 },
+    PhaseChanged { phase: Phase },
+    CueChanged { index: Option<usize> },
+    TrtStarted,
+    TrtPaused,
+    TrtReset,
+    MessageSet { text: String },
+    MessageCleared,
+    BlackoutChanged { on: bool },
+    Flash,
+    RundownChanged,
+    ThemeChanged,
+    LayoutsChanged,
+    OutputsChanged,
+    ProjectLoaded,
+    ShowModeChanged { mode: crate::snapshot::ShowMode },
+    /// Structural/destructive command blocked while Show Mode is armed.
+    CommandRejected { reason: String },
+}

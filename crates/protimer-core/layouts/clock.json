@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "builtin.clock",
+  "name": "Time of Day",
+  "canvas": { "w": 1920, "h": 1080 },
+  "components": [
+    {
+      "id": "clock",
+      "kind": "clock",
+      "rect": { "x": 60, "y": 300, "w": 1800, "h": 480 },
+      "style": { "color": "$fg", "fontFamily": "$mono", "fontWeight": 700, "align": "center" },
+      "props": { "seconds": true }
+    },
+    {
+      "id": "message",
+      "kind": "message",
+      "rect": { "x": 60, "y": 830, "w": 1800, "h": 190 },
+      "style": { "color": "$message.fg", "background": "$message.bg", "fontFamily": "$main", "fontWeight": 700, "align": "center" },
+      "props": {}
+    }
+  ]
+}

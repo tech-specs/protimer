@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "meta": {
+    "name": "Demo Show",
+    "client": "",
+    "venue": ""
+  },
+  "settings": {
+    "default_thresholds": {
+      "amber_remaining": 120000,
+      "red_remaining": 60000
+    },
+    "auto_start_on_advance": true,
+    "trt_mode": {
+      "mode": "count_up"
+    },
+    "message_presets": [
+      {
+        "text": "PLEASE WRAP UP",
+        "flash": true,
+        "auto_clear_ms": null
+      },
+      {
+        "text": "5 MINUTES REMAINING",
+        "flash": false,
+        "auto_clear_ms": null
+      },
+      {
+        "text": "2 MINUTES REMAINING",
+        "flash": false,
+        "auto_clear_ms": null
+      },
+      {
+        "text": "TIME IS UP",
+        "flash": true,
+        "auto_clear_ms": null
+      },
+      {
+        "text": "PLEASE SPEAK INTO THE MIC",
+        "flash": false,
+        "auto_clear_ms": null
+      },
+      {
+        "text": "Q&A TIME",
+        "flash": false,
+        "auto_clear_ms": null
+      }
+    ],
+    "schedule_policy": "flexible_rundown"
+  },
+  "rundown": {
+    "segments": [
+      {
+        "id": "00000000-0000-0000-0000-000000000000",
+        "title": "Opening",
+        "presenter": "",
+        "planned": 600000,
+        "notes": "",
+        "thresholds": null
+      }
+    ]
+  },
+  "theme": {
+    "colors": {
+      "accent": "#38bdf8",
+      "amber": "#f5a623",
+      "bg": "#000000",
+      "fg": "#ffffff",
+      "green": "#21c55d",
+      "message.bg": "#1d4ed8",
+      "message.fg": "#ffffff",
+      "muted": "#8a8f98",
+      "red": "#ef4444"
+    },
+    "fonts": {
+      "main": "system-ui, 'Segoe UI', Helvetica, Arial, sans-serif",
+      "mono": "'JetBrains Mono', 'Cascadia Mono', 'SF Mono', Consolas, monospace"
+    }
+  },
+  "layouts": [],
+  "outputs": [
+    {
+      "window_id": "display-1",
+      "monitor": null,
+      "layout_id": "builtin.stage"
+    }
+  ]
+}

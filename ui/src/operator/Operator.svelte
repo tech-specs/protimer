@@ -1,0 +1,422 @@
+<script lang="ts">
+  import {
+    acceptRecovery,
+    checkRecovery,
+    declineRecovery,
+    dispatch,
+    exportCsv,
+    getConfig,
+    getSnapshot,
+    importCsv,
+    loadProject,
+    onAutosaveHealth,
+    onShowLog,
+    onSnapshot,
+    saveProject,
+    type AutosaveHealth,
+  } from "../lib/ipc";
+  import { fmtClock, fmtTimer } from "../lib/format";
+  import type { ConfigView, StateSnapshot } from "../lib/types";
+  import { resolveKey } from "./keymap";
+  import RundownPanel from "./RundownPanel.svelte";
+  import TransportPanel from "./TransportPanel.svelte";
+  import MessagePanel from "./MessagePanel.svelte";
+  import OutputsPanel from "./OutputsPanel.svelte";
+  import SettingsPanel from "./SettingsPanel.svelte";
+  import LanPanel from "./LanPanel.svelte";
+  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { invoke } from "@tauri-apps/api/core";
+
+  let snapshot: StateSnapshot | null = $state(null);
+  let config: ConfigView | null = $state(null);
+  let selectedIndex = $state(0);
+  // Stable identity of the selected rundown row — survives edits/moves.
+  let selectedId: string | null = $state(null);
+  let logLines: string[] = $state([]);
+  let recovery: {
+    wall_ms: number;
+    downtime_ms: number;
+    has_runtime: boolean;
+  } | null = $state(null);
+  let lastProjectPath: string | null = $state(null);
+  let autosaveHealth: AutosaveHealth | null = $state(null);
+  let messageInput: HTMLInputElement | null = $state(null);
+  let lastRevs = "";
+
+  async function refetchConfig() {
+    config = await getConfig();
+  }
+
+  $effect(() => {
+    (async () => {
+      await refetchConfig();
+      snapshot = await getSnapshot();
+      recovery = await checkRecovery();
+    })();
+    const unsubs = [
+      onSnapshot((snap) => {
+        snapshot = snap;
+        // doc_rev covers settings changes that bump neither theme nor
+        // layout revs (schedule policy, auto-start, presets…).
+        const revs = `${snap.theme_rev}:${snap.layout_rev}:${snap.doc_rev}`;
+        if (revs !== lastRevs) {
+          lastRevs = revs;
+          refetchConfig();
+        }
+      }),
+      onShowLog((line) => {
+        logLines = [...logLines.slice(-199), line];
+      }),
+      onAutosaveHealth((health) => {
+        autosaveHealth = health;
+      }),
+    ];
+    window.addEventListener("keydown", onKey);
+    return () => {
+      unsubs.forEach((p) => p.then((un) => un()));
+      window.removeEventListener("keydown", onKey);
+    };
+  });
+
+  function onKey(e: KeyboardEvent) {
+    const resolved = resolveKey(e);
+    if (!resolved) return;
+    e.preventDefault();
+    if (resolved.kind === "command") {
+      dispatch(resolved.cmd, "keyboard");
+      return;
+    }
+    const total = config?.settings ? (snapshot?.cue.total ?? 0) : 0;
+    switch (resolved.action) {
+      case "blackout-toggle":
+        dispatch({ type: "blackout", on: !snapshot?.blackout }, "keyboard");
+        break;
+      case "focus-message":
+        messageInput?.focus();
+        break;
+      case "select-up":
+        selectedIndex = Math.max(0, selectedIndex - 1);
+        break;
+      case "select-down":
+        selectedIndex = Math.min(Math.max(total - 1, 0), selectedIndex + 1);
+        break;
+      case "jump-selected":
+        // Jump by stable id: an edit reordering the rundown between
+        // selection and GO must not send the show to the wrong segment.
+        if (selectedId) {
+          dispatch({ type: "jump_to_cue", id: selectedId }, "keyboard");
+        } else {
+          dispatch({ type: "jump_to_index", index: selectedIndex }, "keyboard");
+        }
+        break;
+      case "save":
+        doSave();
+        break;
+      case "clear-or-blur":
+        if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+          document.activeElement.blur();
+        } else {
+          dispatch({ type: "clear_message" }, "keyboard");
+        }
+        break;
+      default: {
+        const m = /^preset-(\d)$/.exec(resolved.action);
+        if (m) {
+          // Resolved authoritatively in the engine (same path as OSC).
+          dispatch({ type: "message_preset", n: Number(m[1]) }, "keyboard");
+        }
+      }
+    }
+  }
+
+  async function doSave() {
+    const path =
+      lastProjectPath ??
+      (await save({
+        defaultPath: "show.ptshow",
+        filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+      }));
+    if (!path) return;
+    lastProjectPath = path;
+    await saveProject(path);
+  }
+
+  async function doSaveAs() {
+    const path = await save({
+      defaultPath: lastProjectPath ?? "show.ptshow",
+      filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+    });
+    if (!path) return;
+    lastProjectPath = path;
+    await saveProject(path);
+  }
+
+  async function doOpen() {
+    const path = await open({
+      multiple: false,
+      filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+    });
+    if (typeof path !== "string") return;
+    lastProjectPath = path;
+    await loadProject(path);
+    await refetchConfig();
+  }
+
+  async function doImportCsv() {
+    const path = await open({
+      multiple: false,
+      filters: [{ name: "CSV", extensions: ["csv"] }],
+    });
+    if (typeof path !== "string") return;
+    await importCsv(path);
+  }
+
+  async function doExportCsv() {
+    const path = await save({
+      defaultPath: "rundown.csv",
+      filters: [{ name: "CSV", extensions: ["csv"] }],
+    });
+    if (!path) return;
+    await exportCsv(path);
+  }
+</script>
+
+{#if snapshot && config}
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <span class="logo-dot"></span>
+        <strong>ProTimer</strong>
+        <span class="muted show-name">{config.meta.name || "Untitled Show"}</span>
+      </div>
+      <div class="row">
+        <button
+          class="mode-btn"
+          class:armed={snapshot.show_mode === "show"}
+          title="Show Mode blocks structural edits and unconfirmed resets"
+          onclick={() =>
+            dispatch({
+              type: "set_show_mode",
+              mode: snapshot?.show_mode === "show" ? "setup" : "show",
+            })}
+        >
+          {snapshot.show_mode === "show" ? "SHOW MODE" : "Setup mode"}
+        </button>
+        <button onclick={doOpen} disabled={snapshot.show_mode === "show"}>Open…</button>
+        <button onclick={doSave}>Save</button>
+        <button onclick={doSaveAs}>Save As…</button>
+        <button onclick={doImportCsv} disabled={snapshot.show_mode === "show"}>Import CSV…</button>
+        <button onclick={doExportCsv}>Export CSV…</button>
+        <button onclick={() => invoke("open_editor")}>Layout Editor</button>
+      </div>
+      <div class="row">
+        {#if autosaveHealth && autosaveHealth.status !== "healthy"}
+          <span
+            class="health-chip"
+            class:failed={autosaveHealth.status === "failed"}
+            title={autosaveHealth.error ?? ""}
+          >
+            {autosaveHealth.status === "failed"
+              ? "AUTOSAVE FAILED"
+              : "Autosave delayed"}
+          </span>
+        {/if}
+        <div class="clock mono">{fmtClock(snapshot.clock_ms)}</div>
+      </div>
+    </header>
+
+    <main>
+      <RundownPanel {snapshot} bind:selectedIndex bind:selectedId />
+      <div class="center">
+        <TransportPanel {snapshot} />
+        <MessagePanel {snapshot} settings={config.settings} bind:messageInput />
+      </div>
+      <div class="right">
+        <OutputsPanel {config} />
+        <SettingsPanel {config} />
+        <LanPanel />
+        <div class="panel log-panel">
+          <h2>Activity</h2>
+          <div class="log mono">
+            {#each logLines.slice().reverse() as line}
+              <div>{line}</div>
+            {/each}
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  {#if recovery}
+    <div class="modal-backdrop">
+      <div class="modal">
+        <h3>Recover interrupted show?</h3>
+        {#if recovery.has_runtime}
+          <p class="muted">
+            ProTimer did not shut down cleanly. A show was in progress
+            (autosaved at {fmtClock(recovery.wall_ms)},
+            {fmtTimer(recovery.downtime_ms)} ago).
+          </p>
+        {:else}
+          <p class="muted">
+            ProTimer did not shut down cleanly. The show project can be
+            restored, but no consistent timer checkpoint was found — clocks
+            and cue position will start fresh.
+          </p>
+        {/if}
+        <div class="row">
+          {#if recovery.has_runtime}
+            <button
+              class="primary"
+              onclick={async () => {
+                await acceptRecovery(true);
+                recovery = null;
+                await refetchConfig();
+              }}>Resume + count downtime</button
+            >
+            <button
+              onclick={async () => {
+                await acceptRecovery(false);
+                recovery = null;
+                await refetchConfig();
+              }}>Resume at crash point</button
+            >
+          {:else}
+            <button
+              class="primary"
+              onclick={async () => {
+                await acceptRecovery(false);
+                recovery = null;
+                await refetchConfig();
+              }}>Restore project</button
+            >
+          {/if}
+          <button
+            class="danger"
+            onclick={async () => {
+              await declineRecovery();
+              recovery = null;
+            }}>Discard</button
+          >
+        </div>
+      </div>
+    </div>
+  {/if}
+{:else}
+  <div class="loading muted">Starting engine…</div>
+{/if}
+
+<style>
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+  }
+  .logo-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .show-name {
+    margin-left: 8px;
+  }
+  .mode-btn {
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .mode-btn.armed {
+    background: var(--red);
+    border-color: var(--red);
+    color: #fff;
+  }
+  .clock {
+    font-size: 22px;
+    font-weight: 600;
+  }
+  .health-chip {
+    background: var(--amber);
+    color: #000;
+    font-weight: 700;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+  .health-chip.failed {
+    background: var(--red);
+    color: #fff;
+    animation: blink-chip 1s steps(2, start) infinite;
+  }
+  @keyframes blink-chip {
+    50% {
+      opacity: 0.4;
+    }
+  }
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 380px 1fr 340px;
+    gap: 10px;
+    padding: 10px;
+    min-height: 0;
+  }
+  .center,
+  .right {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .log-panel {
+    flex: 1;
+  }
+  .log {
+    overflow-y: auto;
+    font-size: 11px;
+    color: var(--fg-muted);
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .loading {
+    display: flex;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    max-width: 480px;
+  }
+  .modal h3 {
+    margin-top: 0;
+  }
+</style>

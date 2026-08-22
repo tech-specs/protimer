@@ -1,0 +1,17 @@
+{
+  "colors": {
+    "accent": "#38bdf8",
+    "amber": "#f5a623",
+    "bg": "#000000",
+    "fg": "#ffffff",
+    "green": "#21c55d",
+    "message.bg": "#1d4ed8",
+    "message.fg": "#ffffff",
+    "muted": "#8a8f98",
+    "red": "#ef4444"
+  },
+  "fonts": {
+    "main": "system-ui, 'Segoe UI', Helvetica, Arial, sans-serif",
+    "mono": "'JetBrains Mono', 'Cascadia Mono', 'SF Mono', Consolas, monospace"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "seq": 1,
+  "timer": {
+    "remaining_ms": 1100000,
+    "elapsed_ms": 100000,
+    "allotted_ms": 1200000,
+    "adjustment_ms": 0,
+    "running": true,
+    "phase": "green"
+  },
+  "trt": {
+    "elapsed_ms": 100000,
+    "remaining_ms": null,
+    "mode": "count_up",
+    "running": true
+  },
+  "diff_ms": 0,
+  "clock_ms": 1755000000000,
+  "cue": {
+    "index": 0,
+    "total": 2,
+    "current": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "title": "Keynote",
+      "presenter": "Dr. Example",
+      "notes": "",
+      "planned_ms": 1200000
+    },
+    "next": {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "title": "Q&A",
+      "presenter": "",
+      "notes": "",
+      "planned_ms": 300000
+    }
+  },
+  "message": {
+    "text": "SMILE",
+    "flash": false,
+    "expires_in_ms": 0
+  },
+  "blackout": false,
+  "flash_seq": 0,
+  "theme_rev": 0,
+  "layout_rev": 0,
+  "rundown_rev": 0,
+  "doc_rev": 0,
+  "show_mode": "setup"
+}

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "builtin.minimal",
+  "name": "Minimal — Timer Only",
+  "canvas": { "w": 1920, "h": 1080 },
+  "components": [
+    {
+      "id": "timer",
+      "kind": "speaker_timer",
+      "rect": { "x": 60, "y": 160, "w": 1800, "h": 760 },
+      "style": { "color": "$timer.auto", "fontFamily": "$mono", "fontWeight": 700, "align": "center" },
+      "props": { "showSign": true, "flashOnOvertime": true, "format": "auto" }
+    }
+  ]
+}
