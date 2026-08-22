@@ -87,9 +87,7 @@ pub fn compute_diff(
                         let elapsed = current_elapsed.unwrap_or_default().as_millis() as i64;
                         (elapsed - planned).max(0)
                     }
-                    RunOutcome::Completed => {
-                        run.actual.as_millis() as i64 - planned
-                    }
+                    RunOutcome::Completed => run.actual.as_millis() as i64 - planned,
                     RunOutcome::Abandoned => 0,
                     RunOutcome::Skipped => match policy {
                         SchedulePolicy::FlexibleRundown => 0,

@@ -49,11 +49,7 @@ pub fn run() {
         .manage(app_state)
         // Logos served from the in-memory project — no temp files on disk.
         .register_uri_scheme_protocol("ptasset", |ctx, request| {
-            let asset_id = request
-                .uri()
-                .path()
-                .trim_start_matches('/')
-                .to_string();
+            let asset_id = request.uri().path().trim_start_matches('/').to_string();
             let asset_id = urlencoding_decode(&asset_id);
             let state = ctx.app_handle().state::<AppState>();
             let assets = crate::state::relock(&state.assets);

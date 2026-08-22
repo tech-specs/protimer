@@ -69,7 +69,10 @@ pub struct CanvasSize {
 
 impl Default for CanvasSize {
     fn default() -> Self {
-        Self { w: 1920.0, h: 1080.0 }
+        Self {
+            w: 1920.0,
+            h: 1080.0,
+        }
     }
 }
 

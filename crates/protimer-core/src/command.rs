@@ -21,13 +21,19 @@ pub enum Command {
         confirm: bool,
     },
     /// Positive grants more time (extends remaining); negative removes it.
-    AdjustTimer { delta_ms: i64 },
+    AdjustTimer {
+        delta_ms: i64,
+    },
 
     // Cue movement
     NextCue,
     PrevCue,
-    JumpToCue { id: SegmentId },
-    JumpToIndex { index: usize },
+    JumpToCue {
+        id: SegmentId,
+    },
+    JumpToIndex {
+        index: usize,
+    },
 
     // TRT
     StartTrt,
@@ -37,7 +43,9 @@ pub enum Command {
         #[serde(default)]
         confirm: bool,
     },
-    SetTrtMode { mode: TrtMode },
+    SetTrtMode {
+        mode: TrtMode,
+    },
     /// Pause speaker timer AND TRT together.
     PauseAll,
 
@@ -52,9 +60,13 @@ pub enum Command {
     /// Send preset message `n` (1-based, from project settings). Resolved in
     /// the engine — the only place the presets authoritatively live — so OSC
     /// and remote surfaces need no settings knowledge. Unknown n is a no-op.
-    MessagePreset { n: u32 },
+    MessagePreset {
+        n: u32,
+    },
     ClearMessage,
-    Blackout { on: bool },
+    Blackout {
+        on: bool,
+    },
     FlashDisplays,
 
     // Rundown editing (commands too, so remote UIs and undo share the path)
@@ -63,22 +75,50 @@ pub enum Command {
         #[serde(default)]
         at: Option<usize>,
     },
-    RemoveSegment { id: SegmentId },
-    MoveSegment { id: SegmentId, to: usize },
-    SetRundown { rundown: Rundown },
+    RemoveSegment {
+        id: SegmentId,
+    },
+    MoveSegment {
+        id: SegmentId,
+        to: usize,
+    },
+    SetRundown {
+        rundown: Rundown,
+    },
 
     // Configuration
-    SetTheme { theme: Theme },
-    SetDefaultThresholds { thresholds: Thresholds },
-    SetAutoStart { on: bool },
-    SetSchedulePolicy { policy: SchedulePolicy },
+    SetTheme {
+        theme: Theme,
+    },
+    SetDefaultThresholds {
+        thresholds: Thresholds,
+    },
+    SetAutoStart {
+        on: bool,
+    },
+    SetSchedulePolicy {
+        policy: SchedulePolicy,
+    },
     /// Arm/disarm Show Mode (session authority; not part of the project doc).
-    SetShowMode { mode: ShowMode },
-    UpsertLayout { layout: Layout },
-    RemoveLayout { id: String },
-    AssignLayout { window: String, layout_id: String },
-    SetOutputs { outputs: Vec<crate::project::OutputConfig> },
-    LoadProject { project: Project },
+    SetShowMode {
+        mode: ShowMode,
+    },
+    UpsertLayout {
+        layout: Layout,
+    },
+    RemoveLayout {
+        id: String,
+    },
+    AssignLayout {
+        window: String,
+        layout_id: String,
+    },
+    SetOutputs {
+        outputs: Vec<crate::project::OutputConfig>,
+    },
+    LoadProject {
+        project: Project,
+    },
 }
 
 impl Command {
@@ -92,17 +132,41 @@ impl Command {
     pub fn mutates_document(&self) -> bool {
         use Command::*;
         match self {
-            StartTimer | PauseTimer | ToggleTimer | ResetTimer { .. } | AdjustTimer { .. }
-            | NextCue | PrevCue | JumpToCue { .. } | JumpToIndex { .. } | StartTrt | PauseTrt
-            | ResetTrt { .. } | PauseAll | SetMessage { .. } | MessagePreset { .. }
-            | ClearMessage | Blackout { .. } | FlashDisplays | SetShowMode { .. } => false,
+            StartTimer
+            | PauseTimer
+            | ToggleTimer
+            | ResetTimer { .. }
+            | AdjustTimer { .. }
+            | NextCue
+            | PrevCue
+            | JumpToCue { .. }
+            | JumpToIndex { .. }
+            | StartTrt
+            | PauseTrt
+            | ResetTrt { .. }
+            | PauseAll
+            | SetMessage { .. }
+            | MessagePreset { .. }
+            | ClearMessage
+            | Blackout { .. }
+            | FlashDisplays
+            | SetShowMode { .. } => false,
             // SetTrtMode also flips the live clock mode, but it persists into
             // project settings — document.
-            SetTrtMode { .. } | UpsertSegment { .. } | RemoveSegment { .. }
-            | MoveSegment { .. } | SetRundown { .. } | SetTheme { .. }
-            | SetDefaultThresholds { .. } | SetAutoStart { .. } | SetSchedulePolicy { .. }
-            | UpsertLayout { .. } | RemoveLayout { .. } | AssignLayout { .. }
-            | SetOutputs { .. } | LoadProject { .. } => true,
+            SetTrtMode { .. }
+            | UpsertSegment { .. }
+            | RemoveSegment { .. }
+            | MoveSegment { .. }
+            | SetRundown { .. }
+            | SetTheme { .. }
+            | SetDefaultThresholds { .. }
+            | SetAutoStart { .. }
+            | SetSchedulePolicy { .. }
+            | UpsertLayout { .. }
+            | RemoveLayout { .. }
+            | AssignLayout { .. }
+            | SetOutputs { .. }
+            | LoadProject { .. } => true,
         }
     }
 }

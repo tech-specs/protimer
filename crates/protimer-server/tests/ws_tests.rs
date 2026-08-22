@@ -108,11 +108,9 @@ async fn pin_flow_good_pin_and_command_ack() {
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
 
     // Commands receive an authoritative ack; snapshots still flow.
-    ws.send(Message::Text(
-        r#"{"id":"ws-1","type":"next_cue"}"#.into(),
-    ))
-    .await
-    .unwrap();
+    ws.send(Message::Text(r#"{"id":"ws-1","type":"next_cue"}"#.into()))
+        .await
+        .unwrap();
     let ack = next_json(&mut ws).await.unwrap();
     assert_eq!(ack["type"], "ack");
     assert_eq!(ack["status"], "applied");
@@ -189,10 +187,11 @@ async fn header_preauth_still_works_for_programmatic_clients() {
     let (handle, cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
     spawn_ack_engine(cmd_rx);
     let url = format!("ws://{}/ws/v1", handle.http_addr);
-    let mut request = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
-        url.as_str(),
-    )
-    .unwrap();
+    let mut request =
+        tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+            url.as_str(),
+        )
+        .unwrap();
     request
         .headers_mut()
         .insert("x-protimer-pin", "1234".parse().unwrap());

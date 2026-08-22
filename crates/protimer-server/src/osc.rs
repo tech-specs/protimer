@@ -163,22 +163,26 @@ mod tests {
                     OscType::Int(30)
                 ]
             )),
-            Some((RemoteCommandV1::SetMessage {
-                text: "WRAP UP".into(),
-                flash: true,
-                auto_clear_ms: Some(30_000),
-            }))
+            Some(
+                (RemoteCommandV1::SetMessage {
+                    text: "WRAP UP".into(),
+                    flash: true,
+                    auto_clear_ms: Some(30_000),
+                })
+            )
         );
         assert_eq!(
             translate(&msg(
                 "/protimer/message/set",
                 vec![OscType::String("HI".into())]
             )),
-            Some((RemoteCommandV1::SetMessage {
-                text: "HI".into(),
-                flash: false,
-                auto_clear_ms: None,
-            }))
+            Some(
+                (RemoteCommandV1::SetMessage {
+                    text: "HI".into(),
+                    flash: false,
+                    auto_clear_ms: None,
+                })
+            )
         );
     }
 
@@ -189,8 +193,12 @@ mod tests {
             Some(RemoteCommandV1::MessagePreset { n: 2 })
         );
         // Bounds enforced at into_command: preset 99 is rejected there.
-        assert!(RemoteCommandV1::MessagePreset { n: 99 }.into_command().is_err());
-        assert!(RemoteCommandV1::MessagePreset { n: 1 }.into_command().is_ok());
+        assert!(RemoteCommandV1::MessagePreset { n: 99 }
+            .into_command()
+            .is_err());
+        assert!(RemoteCommandV1::MessagePreset { n: 1 }
+            .into_command()
+            .is_ok());
     }
 
     #[test]

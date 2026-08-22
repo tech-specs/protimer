@@ -170,7 +170,10 @@ impl Engine {
     }
 
     fn enter_cue(&mut self, index: Option<usize>, now: Instant, auto_start: bool) -> Vec<Event> {
-        debug_assert!(self.live_run.is_none(), "close the live run before entering a cue");
+        debug_assert!(
+            self.live_run.is_none(),
+            "close the live run before entering a cue"
+        );
         self.current_index = index;
         self.timer.reset();
         if let Some(seg) = self.current_segment() {
@@ -290,8 +293,7 @@ impl Engine {
                 None => vec![],
             },
             JumpToIndex { index } => {
-                if index >= self.project.rundown.segments.len()
-                    || Some(index) == self.current_index
+                if index >= self.project.rundown.segments.len() || Some(index) == self.current_index
                 {
                     vec![]
                 } else {
@@ -472,12 +474,7 @@ impl Engine {
                 }
             }
             UpsertLayout { layout } => {
-                if let Some(slot) = self
-                    .project
-                    .layouts
-                    .iter_mut()
-                    .find(|l| l.id == layout.id)
-                {
+                if let Some(slot) = self.project.layouts.iter_mut().find(|l| l.id == layout.id) {
                     *slot = layout;
                 } else {
                     self.project.layouts.push(layout);
@@ -635,9 +632,9 @@ impl Engine {
             message: self.message.as_ref().map(|m| MessageView {
                 text: m.text.clone(),
                 flash: m.flash,
-                expires_in_ms: m.expires_at.map(|t| {
-                    t.saturating_duration_since(now).as_millis() as u64
-                }),
+                expires_in_ms: m
+                    .expires_at
+                    .map(|t| t.saturating_duration_since(now).as_millis() as u64),
             }),
             blackout: self.blackout,
             flash_seq: self.flash_seq,
@@ -669,7 +666,13 @@ impl Engine {
     /// operator chooses to count the time the app was down; both clocks come
     /// back PAUSED — the operator resumes deliberately.
     pub fn restore_runtime(&mut self, rs: &RuntimeState, downtime: Duration) {
-        let gap = |was_running: bool| if was_running { downtime } else { Duration::ZERO };
+        let gap = |was_running: bool| {
+            if was_running {
+                downtime
+            } else {
+                Duration::ZERO
+            }
+        };
         // Prefer stable segment identity; fall back to the recorded index.
         self.current_index = rs
             .current_segment_id

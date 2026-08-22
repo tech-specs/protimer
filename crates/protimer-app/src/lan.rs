@@ -66,8 +66,14 @@ pub fn autostart_from_env(app: &AppHandle) {
     let pin = std::env::var("PROTIMER_LAN_PIN").ok();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        match start_lan_server_inner(app.clone(), http_port, osc_port.is_some(), osc_port.unwrap_or(4591), pin)
-            .await
+        match start_lan_server_inner(
+            app.clone(),
+            http_port,
+            osc_port.is_some(),
+            osc_port.unwrap_or(4591),
+            pin,
+        )
+        .await
         {
             Ok(status) => {
                 use tauri::Emitter;
@@ -147,7 +153,9 @@ async fn start_lan_server_inner(
     }
 
     let cfg = protimer_server::ServerCfg::new(
-        format!("0.0.0.0:{http_port}").parse().map_err(|e| format!("{e}"))?,
+        format!("0.0.0.0:{http_port}")
+            .parse()
+            .map_err(|e| format!("{e}"))?,
         osc_enabled
             .then(|| format!("0.0.0.0:{osc_port}").parse())
             .transpose()
@@ -171,10 +179,7 @@ async fn start_lan_server_inner(
 }
 
 #[tauri::command]
-pub fn stop_lan_server(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-) -> Result<(), String> {
+pub fn stop_lan_server(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
     crate::commands::require_control_window(&window)?;
     let state = app.state::<AppState>();
     if crate::state::relock(&state.engine).show_mode() == ShowMode::Show {
