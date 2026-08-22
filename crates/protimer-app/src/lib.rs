@@ -1,6 +1,7 @@
 mod commands;
 mod lan;
 mod runtime;
+mod sleep;
 mod state;
 mod windows;
 
@@ -101,6 +102,7 @@ pub fn run() {
             commands::import_csv_file,
             commands::export_csv_file,
             commands::upload_logo,
+            commands::run_show_preflight,
             commands::check_recovery,
             commands::accept_recovery,
             commands::decline_recovery,

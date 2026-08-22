@@ -323,6 +323,126 @@ pub fn upload_logo(
     Ok(LOGO_ID.to_string())
 }
 
+/// Everything the operator should know BEFORE arming Show Mode (review
+/// §19). Document checks come from protimer-core (pure, tested); runtime
+/// checks are assembled here. Warnings are overridable; `can_arm` is false
+/// only on hard failures (none currently defined — the plumbing exists for
+/// genuinely impossible conditions).
+#[derive(Serialize)]
+pub struct PreflightReport {
+    pub checks: Vec<protimer_core::PreflightCheck>,
+    pub can_arm: bool,
+}
+
+#[tauri::command]
+pub fn run_show_preflight(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> CmdResult<PreflightReport> {
+    use protimer_core::{CheckStatus, PreflightCheck};
+    require_control_window(&window)?;
+    let state = app.state::<AppState>();
+
+    let (project, asset_ids) = {
+        let engine = crate::state::relock(&state.engine);
+        let assets = crate::state::relock(&state.assets);
+        (
+            engine.project().clone(),
+            assets.keys().cloned().collect::<Vec<_>>(),
+        )
+    };
+    let mut checks = protimer_core::document_checks(&project, &asset_ids);
+
+    // Crash recovery still pending? Arming over an unresolved prompt means
+    // the operator hasn't decided whose clocks these are.
+    if crate::state::relock(&state.recovery).is_some() {
+        checks.push(PreflightCheck::warn(
+            "recovery",
+            "Crash recovery",
+            "recovery data pending — accept or decline it before the show".into(),
+        ));
+    } else {
+        checks.push(PreflightCheck::pass("recovery", "Crash recovery"));
+    }
+
+    // Autosave writability: prove a byte can land in the autosave dir NOW.
+    let autosave_ok = std::fs::create_dir_all(&state.autosave_dir)
+        .and_then(|_| {
+            let probe = state.autosave_dir.join(".preflight-probe");
+            std::fs::write(&probe, b"ok")?;
+            std::fs::remove_file(&probe)
+        })
+        .is_ok();
+    if autosave_ok {
+        checks.push(PreflightCheck::pass("autosave", "Autosave storage"));
+    } else {
+        checks.push(PreflightCheck::warn(
+            "autosave",
+            "Autosave storage",
+            format!(
+                "cannot write to {} — a crash mid-show would lose state",
+                state.autosave_dir.display()
+            ),
+        ));
+    }
+
+    // Displays: every configured output should be open, live, and on its
+    // monitor. Reuses the health model the Displays panel shows.
+    let health = crate::windows::compute_display_health(&app);
+    let unhealthy: Vec<_> = health
+        .iter()
+        .filter(|h| h.status != "live")
+        .map(|h| format!("{} is {}", h.window_id, h.status.replace('_', " ")))
+        .collect();
+    if health.is_empty() {
+        // No outputs configured — already warned by the document check.
+    } else if unhealthy.is_empty() {
+        checks.push(PreflightCheck::pass("displays", "Stage displays"));
+    } else {
+        checks.push(PreflightCheck::warn(
+            "displays",
+            "Stage displays",
+            unhealthy.join("; "),
+        ));
+    }
+
+    // LAN posture: informational warnings, never blockers.
+    {
+        let lan = crate::state::relock(&state.lan_server);
+        if let Some(handle) = lan.as_ref() {
+            let pin_required = *crate::state::relock(&state.lan_pin_required);
+            let mut notes = vec![format!("HTTP/WS on {}", handle.http_addr)];
+            if !pin_required {
+                notes.push("no PIN set — anyone on the show network has control".into());
+            }
+            if let Some(osc) = handle.osc_addr {
+                notes.push(format!("OSC on {osc} (unauthenticated UDP)"));
+            }
+            if pin_required && handle.osc_addr.is_none() {
+                checks.push(PreflightCheck::pass("lan", "LAN remote"));
+            } else {
+                checks.push(PreflightCheck::warn("lan", "LAN remote", notes.join("; ")));
+            }
+        } else {
+            checks.push(PreflightCheck::pass("lan", "LAN remote"));
+        }
+    }
+
+    // Sleep inhibition availability (acquired automatically on arm).
+    if crate::sleep::SleepInhibitor::available() {
+        checks.push(PreflightCheck::pass("sleep", "Sleep prevention"));
+    } else {
+        checks.push(PreflightCheck::warn(
+            "sleep",
+            "Sleep prevention",
+            "no mechanism available — disable OS sleep/screen blanking manually".into(),
+        ));
+    }
+
+    let can_arm = !checks.iter().any(|c| c.status == CheckStatus::Fail);
+    Ok(PreflightReport { checks, can_arm })
+}
+
 #[tauri::command]
 pub fn check_recovery(state: State<AppState>) -> Option<RecoveryInfo> {
     crate::state::relock(&state.recovery).as_ref().map(|r| {

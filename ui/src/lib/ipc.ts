@@ -65,6 +65,21 @@ export function onDisplayHealth(
   return listen<OutputHealth[]>("display-health", (e) => cb(e.payload));
 }
 
+export interface PreflightCheck {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string | null;
+}
+
+export interface PreflightReport {
+  checks: PreflightCheck[];
+  can_arm: boolean;
+}
+
+export const runShowPreflight = () =>
+  invoke<PreflightReport>("run_show_preflight");
+
 export const getSnapshot = () => invoke<StateSnapshot>("get_snapshot");
 export const getRunLedger = () => invoke<SegmentRun[]>("get_run_ledger");
 export const getConfig = () => invoke<ConfigView>("get_config");
