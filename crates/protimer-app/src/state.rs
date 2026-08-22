@@ -72,6 +72,9 @@ pub struct AppState {
     /// Per-output liveness beats keyed by window id (display windows report
     /// their own render progress). Basis for operator-visible display health.
     pub display_beats: Mutex<HashMap<String, DisplayBeat>>,
+    /// Held while Show Mode is armed; released (and the OS lock with it) on
+    /// disarm or app exit.
+    pub sleep_inhibitor: Mutex<Option<crate::sleep::SleepInhibitor>>,
 }
 
 impl AppState {
@@ -88,6 +91,7 @@ impl AppState {
             lan_server: Mutex::new(None),
             lan_pin_required: Mutex::new(false),
             display_beats: Mutex::new(HashMap::new()),
+            sleep_inhibitor: Mutex::new(None),
         }
     }
 }

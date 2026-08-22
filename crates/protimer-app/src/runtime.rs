@@ -46,9 +46,64 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) ->
     for event in &events {
         log_event(app, event, source);
     }
+    // Sleep prevention tracks Show Mode: armed = machine may not blank or
+    // suspend; disarmed (or exit — the inhibitor drops with the process)
+    // releases the OS lock.
+    for event in &events {
+        if let Event::ShowModeChanged { mode } = event {
+            sync_sleep_inhibition(app, *mode);
+        }
+    }
     let seq = snapshot.seq;
     emit_snapshot(app, snapshot);
     DispatchResult { seq, rejected }
+}
+
+fn sync_sleep_inhibition(app: &AppHandle, mode: protimer_core::ShowMode) {
+    let state = app.state::<AppState>();
+    let mut slot = crate::state::relock(&state.sleep_inhibitor);
+    match mode {
+        protimer_core::ShowMode::Show if slot.is_none() => {
+            match crate::sleep::SleepInhibitor::acquire() {
+                Ok(inhibitor) => {
+                    let _ = app.emit(
+                        "show-log",
+                        &format!("sleep prevention ON ({})", inhibitor.method),
+                    );
+                    *slot = Some(inhibitor);
+                    // A spawned inhibitor can die right after a successful
+                    // spawn (e.g. no logind); verify shortly after and tell
+                    // the operator rather than silently holding nothing.
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(750)).await;
+                        let state = app.state::<AppState>();
+                        let mut slot = crate::state::relock(&state.sleep_inhibitor);
+                        if let Some(inhibitor) = slot.as_mut() {
+                            if !inhibitor.still_held() {
+                                *slot = None;
+                                let _ = app.emit(
+                                    "show-log",
+                                    "sleep prevention LOST (inhibitor exited) — disable OS sleep manually",
+                                );
+                            }
+                        }
+                    });
+                }
+                Err(e) => {
+                    // Never fatal: the show runs, the operator is told.
+                    let _ = app.emit("show-log", &format!("sleep prevention UNAVAILABLE: {e}"));
+                }
+            }
+        }
+        protimer_core::ShowMode::Setup => {
+            if let Some(inhibitor) = slot.take() {
+                inhibitor.release();
+                let _ = app.emit("show-log", "sleep prevention off");
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn emit_snapshot(app: &AppHandle, snapshot: StateSnapshot) {

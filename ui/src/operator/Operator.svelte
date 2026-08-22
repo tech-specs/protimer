@@ -12,8 +12,10 @@
     onAutosaveHealth,
     onShowLog,
     onSnapshot,
+    runShowPreflight,
     saveProject,
     type AutosaveHealth,
+    type PreflightReport,
   } from "../lib/ipc";
   import { fmtClock, fmtTimer } from "../lib/format";
   import type { ConfigView, StateSnapshot } from "../lib/types";
@@ -171,6 +173,22 @@
     await importCsv(path);
   }
 
+  // Arming Show Mode runs the deterministic preflight first (review §19):
+  // the operator sees exactly what is not show-ready and may override
+  // warnings deliberately. Disarming never needs a gate.
+  let preflight: PreflightReport | null = $state(null);
+  async function toggleShowMode() {
+    if (snapshot?.show_mode === "show") {
+      dispatch({ type: "set_show_mode", mode: "setup" });
+      return;
+    }
+    preflight = await runShowPreflight();
+  }
+  function armShowMode() {
+    dispatch({ type: "set_show_mode", mode: "show" });
+    preflight = null;
+  }
+
   async function doExportCsv() {
     const path = await save({
       defaultPath: "rundown.csv",
@@ -194,11 +212,7 @@
           class="mode-btn"
           class:armed={snapshot.show_mode === "show"}
           title="Show Mode blocks structural edits and unconfirmed resets"
-          onclick={() =>
-            dispatch({
-              type: "set_show_mode",
-              mode: snapshot?.show_mode === "show" ? "setup" : "show",
-            })}
+          onclick={toggleShowMode}
         >
           {snapshot.show_mode === "show" ? "SHOW MODE" : "Setup mode"}
         </button>
@@ -302,11 +316,85 @@
       </div>
     </div>
   {/if}
+
+  {#if preflight}
+    <div class="modal-backdrop">
+      <div class="modal">
+        <h3>Show Mode preflight</h3>
+        <div class="preflight-list">
+          {#each preflight.checks as check (check.id)}
+            <div class="preflight-check {check.status}">
+              <span class="pf-icon">
+                {check.status === "pass" ? "✓" : check.status === "warn" ? "⚠" : "✕"}
+              </span>
+              <span class="pf-body">
+                <span class="pf-label">{check.label}</span>
+                {#if check.detail}
+                  <span class="pf-detail muted">{check.detail}</span>
+                {/if}
+              </span>
+            </div>
+          {/each}
+        </div>
+        {#if preflight.checks.some((c) => c.status === "warn")}
+          <p class="muted pf-note">
+            Warnings can be overridden — arming anyway is a deliberate choice.
+          </p>
+        {/if}
+        <div class="row">
+          <button class="primary" disabled={!preflight.can_arm} onclick={armShowMode}>
+            Arm Show Mode
+          </button>
+          <button onclick={() => (preflight = null)}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  {/if}
 {:else}
   <div class="loading muted">Starting engine…</div>
 {/if}
 
 <style>
+  .preflight-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 12px 0;
+    max-height: 50vh;
+    overflow-y: auto;
+  }
+  .preflight-check {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .pf-icon {
+    width: 18px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  .preflight-check.pass .pf-icon {
+    color: var(--green);
+  }
+  .preflight-check.warn .pf-icon {
+    color: var(--amber);
+  }
+  .preflight-check.fail .pf-icon {
+    color: var(--red);
+  }
+  .pf-body {
+    display: flex;
+    flex-direction: column;
+  }
+  .pf-label {
+    font-weight: 600;
+  }
+  .pf-detail {
+    font-size: 12px;
+  }
+  .pf-note {
+    font-size: 12px;
+  }
   .shell {
     display: flex;
     flex-direction: column;
