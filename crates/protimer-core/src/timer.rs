@@ -66,22 +66,17 @@ impl SpeakerTimer {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum TrtMode {
     /// TRT counts up from zero.
+    #[default]
     CountUp,
     /// TRT counts down from a fixed show length.
     CountDown {
         #[serde(with = "crate::ms")]
         from: Duration,
     },
-}
-
-impl Default for TrtMode {
-    fn default() -> Self {
-        TrtMode::CountUp
-    }
 }
 
 /// Total-run-time clock. Same accumulated+anchor pattern as `SpeakerTimer`,

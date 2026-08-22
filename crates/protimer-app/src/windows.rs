@@ -373,10 +373,13 @@ pub fn spawn_display_health_task(app: AppHandle) {
 
 /// No reliable cross-platform hotplug event exists; poll every 2 s and let
 /// the operator UI react. Never crash, never steal the operator screen.
+/// Name, position, size — enough identity to notice hotplug changes.
+type MonitorSig = (Option<String>, (i32, i32), (u32, u32));
+
 pub fn spawn_monitor_watch(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(2));
-        let mut last: Option<Vec<(Option<String>, (i32, i32), (u32, u32))>> = None;
+        let mut last: Option<Vec<MonitorSig>> = None;
         loop {
             interval.tick().await;
             let sig: Vec<_> = list_monitors(&app)

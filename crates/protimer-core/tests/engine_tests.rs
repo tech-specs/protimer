@@ -631,15 +631,16 @@ fn builtin_layouts_parse_and_reference_theme_tokens() {
     for layout in &layouts {
         assert!(!layout.components.is_empty());
         for comp in &layout.components {
-            for color in [&comp.style.color, &comp.style.background] {
-                if let Some(c) = color {
-                    if let Some(token) = c.strip_prefix('$') {
-                        assert!(
-                            token == "timer.auto" || theme.colors.contains_key(token),
-                            "layout {} references unknown color token {c}",
-                            layout.id
-                        );
-                    }
+            for c in [&comp.style.color, &comp.style.background]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(token) = c.strip_prefix('$') {
+                    assert!(
+                        token == "timer.auto" || theme.colors.contains_key(token),
+                        "layout {} references unknown color token {c}",
+                        layout.id
+                    );
                 }
             }
             if let Some(f) = &comp.style.font_family {

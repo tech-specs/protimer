@@ -59,12 +59,14 @@ pub struct SegmentRun {
 /// For each segment still present in the rundown, only its LATEST run is
 /// effective (a newer occurrence supersedes older ones by existing — nothing
 /// is deleted):
-/// - `Live`      -> `max(0, current_elapsed − planned)`: under-run isn't
-///                  banked until the operator advances.
+/// - `Live` -> `max(0, current_elapsed − planned)`: under-run isn't banked
+///   until the operator advances.
 /// - `Completed` -> `actual − planned`.
 /// - `Abandoned` -> 0 (both policies).
-/// - `Skipped`   -> Flexible: 0; Fixed: `+planned`.
-/// - no run, index &lt; current cue (jumped over) -> Flexible: 0; Fixed: `+planned`.
+/// - `Skipped` -> Flexible: 0; Fixed: `+planned`.
+/// - no run, index &lt; current cue (jumped over) -> Flexible: 0; Fixed:
+///   `+planned`.
+///
 /// Runs of segments no longer in the rundown are retained as history but
 /// contribute nothing: the plan changed, and diff measures the current plan.
 pub fn compute_diff(
