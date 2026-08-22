@@ -31,11 +31,17 @@ pub enum RemoteCommandV1 {
     PauseTimer,
     ToggleTimer,
     ResetTimer,
-    AdjustTimer { delta_ms: i64 },
+    AdjustTimer {
+        delta_ms: i64,
+    },
     NextCue,
     PrevCue,
-    JumpToCue { id: SegmentId },
-    JumpToIndex { index: usize },
+    JumpToCue {
+        id: SegmentId,
+    },
+    JumpToIndex {
+        index: usize,
+    },
     StartTrt,
     PauseTrt,
     ResetTrt,
@@ -47,9 +53,13 @@ pub enum RemoteCommandV1 {
         #[serde(default)]
         auto_clear_ms: Option<u64>,
     },
-    MessagePreset { n: u32 },
+    MessagePreset {
+        n: u32,
+    },
     ClearMessage,
-    Blackout { on: bool },
+    Blackout {
+        on: bool,
+    },
     FlashDisplays,
 }
 
@@ -141,8 +151,8 @@ pub fn parse_remote_json_with_id(body: &str) -> Result<(Option<String>, Command)
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty() && s.len() <= 128);
-    let remote: RemoteCommandV1 = serde_json::from_value(value)
-        .map_err(|e| format!("not an allowed remote command: {e}"))?;
+    let remote: RemoteCommandV1 =
+        serde_json::from_value(value).map_err(|e| format!("not an allowed remote command: {e}"))?;
     let cmd = remote.into_command().map_err(|e| e.to_string())?;
     Ok((id, cmd))
 }

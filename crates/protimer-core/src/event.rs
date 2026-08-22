@@ -9,22 +9,36 @@ pub enum Event {
     TimerStarted,
     TimerPaused,
     TimerReset,
-    TimerAdjusted { delta_ms: i64 },
-    PhaseChanged { phase: Phase },
-    CueChanged { index: Option<usize> },
+    TimerAdjusted {
+        delta_ms: i64,
+    },
+    PhaseChanged {
+        phase: Phase,
+    },
+    CueChanged {
+        index: Option<usize>,
+    },
     TrtStarted,
     TrtPaused,
     TrtReset,
-    MessageSet { text: String },
+    MessageSet {
+        text: String,
+    },
     MessageCleared,
-    BlackoutChanged { on: bool },
+    BlackoutChanged {
+        on: bool,
+    },
     Flash,
     RundownChanged,
     ThemeChanged,
     LayoutsChanged,
     OutputsChanged,
     ProjectLoaded,
-    ShowModeChanged { mode: crate::snapshot::ShowMode },
+    ShowModeChanged {
+        mode: crate::snapshot::ShowMode,
+    },
     /// Structural/destructive command blocked while Show Mode is armed.
-    CommandRejected { reason: String },
+    CommandRejected {
+        reason: String,
+    },
 }

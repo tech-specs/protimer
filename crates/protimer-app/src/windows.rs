@@ -211,11 +211,7 @@ pub fn open_output(
         }
         outputs
     };
-    crate::runtime::dispatch_command(
-        app,
-        Command::SetOutputs { outputs },
-        CommandSource::System,
-    );
+    crate::runtime::dispatch_command(app, Command::SetOutputs { outputs }, CommandSource::System);
     Ok(())
 }
 
@@ -245,7 +241,10 @@ pub fn identify_outputs(app: &AppHandle) {
 /// configured output at launch, so a rebooted rack machine comes back
 /// showing its displays without operator interaction.
 pub fn autoopen_from_env(app: AppHandle) {
-    if std::env::var("PROTIMER_AUTO_OPEN").map(|v| v == "1").unwrap_or(false) {
+    if std::env::var("PROTIMER_AUTO_OPEN")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+    {
         tauri::async_runtime::spawn(async move {
             // Give the webview + engine a moment to settle.
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -457,8 +456,14 @@ mod tests {
     #[test]
     fn health_status_precedence() {
         // Monitor loss outranks everything, even a closed window.
-        assert_eq!(health_status(false, false, false, None), "monitor_disconnected");
-        assert_eq!(health_status(true, true, false, Some(0)), "monitor_disconnected");
+        assert_eq!(
+            health_status(false, false, false, None),
+            "monitor_disconnected"
+        );
+        assert_eq!(
+            health_status(true, true, false, Some(0)),
+            "monitor_disconnected"
+        );
         assert_eq!(health_status(false, false, true, None), "closed");
         assert_eq!(health_status(true, false, true, None), "opening");
         // Ready but silent past the threshold: stale.

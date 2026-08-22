@@ -35,7 +35,10 @@ fn command_variants() {
     let cmds: Vec<(&str, Command)> = vec![
         ("cmd_start_timer", Command::StartTimer),
         ("cmd_toggle_timer", Command::ToggleTimer),
-        ("cmd_adjust_timer", Command::AdjustTimer { delta_ms: -60000 }),
+        (
+            "cmd_adjust_timer",
+            Command::AdjustTimer { delta_ms: -60000 },
+        ),
         ("cmd_next_cue", Command::NextCue),
         ("cmd_jump_to_cue", Command::JumpToCue { id: seg_id }),
         ("cmd_jump_to_index", Command::JumpToIndex { index: 2 }),
