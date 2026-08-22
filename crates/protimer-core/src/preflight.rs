@@ -159,7 +159,10 @@ pub fn document_checks(project: &Project, asset_ids: &[String]) -> Vec<Preflight
         out.push(PreflightCheck::warn(
             "assets",
             "Logo / image assets",
-            format!("missing assets referenced by live layouts: {}", broken.join(", ")),
+            format!(
+                "missing assets referenced by live layouts: {}",
+                broken.join(", ")
+            ),
         ));
     }
 
