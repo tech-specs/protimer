@@ -335,11 +335,9 @@ async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
                         if let Some(rx) = rx {
                             let ack_out_tx = ack_out_tx.clone();
                             tokio::spawn(async move {
-                                match tokio::time::timeout(ACK_TIMEOUT, rx).await {
-                                    Ok(Ok(ack)) => {
-                                        let _ = ack_out_tx.send(ack).await;
-                                    }
-                                    _ => {} // timeout / dropped: client can retry
+                                // Timeout / dropped reply: no ack; client can retry.
+                                if let Ok(Ok(ack)) = tokio::time::timeout(ACK_TIMEOUT, rx).await {
+                                    let _ = ack_out_tx.send(ack).await;
                                 }
                             });
                         }

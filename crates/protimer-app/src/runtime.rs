@@ -315,7 +315,10 @@ pub fn spawn_autosave_task(app: AppHandle) {
 }
 
 fn report_autosave_failure(app: &AppHandle, failures: u32, error: String) {
-    let _ = app.emit("show-log", &format!("autosave failed ({failures}x): {error}"));
+    let _ = app.emit(
+        "show-log",
+        &format!("autosave failed ({failures}x): {error}"),
+    );
     emit_autosave_health(
         app,
         crate::state::AutosaveHealth {

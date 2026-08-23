@@ -110,7 +110,9 @@ fn threshold_phase_ordering() {
 
     c.advance(secs(480)); // 120s remaining => amber boundary is inclusive
     let events = e.tick(c.now());
-    assert!(events.contains(&Event::PhaseChanged { phase: Phase::Amber }));
+    assert!(events.contains(&Event::PhaseChanged {
+        phase: Phase::Amber
+    }));
 
     c.advance(secs(60)); // 60s remaining => red boundary inclusive
     let events = e.tick(c.now());
@@ -160,7 +162,7 @@ fn diff_ignores_skipped_segments() {
     let (mut e, mut c) = engine();
     e.apply(Command::StartTimer, c.now());
     c.advance(secs(600)); // exactly on time
-    // Jump straight to Q&A (index 2), skipping Keynote entirely.
+                          // Jump straight to Q&A (index 2), skipping Keynote entirely.
     e.apply(Command::JumpToIndex { index: 2 }, c.now());
     let snap = e.snapshot(c.now(), 0);
     // Keynote contributes nothing: not run, not planned against.
@@ -413,15 +415,13 @@ fn ledger_keeps_both_occurrences_on_rerun() {
     c.advance(secs(600));
     e.apply(Command::NextCue, c.now()); // Opening completed again, on time
 
-    let opening_runs: Vec<_> = e
-        .ledger()
-        .iter()
-        .filter(|r| r.title == "Opening")
-        .collect();
+    let opening_runs: Vec<_> = e.ledger().iter().filter(|r| r.title == "Opening").collect();
     assert_eq!(opening_runs.len(), 2, "both occurrences are history");
     assert_eq!(opening_runs[0].actual, secs(700));
     assert_eq!(opening_runs[1].actual, secs(600));
-    assert!(opening_runs.iter().all(|r| r.outcome == RunOutcome::Completed));
+    assert!(opening_runs
+        .iter()
+        .all(|r| r.outcome == RunOutcome::Completed));
     // Latest run is effective: +0, not +100.
     let snap = e.snapshot(c.now(), 0);
     assert_eq!(snap.diff_ms, 0);
@@ -550,14 +550,21 @@ fn show_mode_blocks_structural_and_unconfirmed_reset() {
     let (mut e, mut c) = engine();
     e.apply(Command::StartTimer, c.now());
     c.advance(secs(30));
-    e.apply(Command::SetShowMode { mode: ShowMode::Show }, c.now());
+    e.apply(
+        Command::SetShowMode {
+            mode: ShowMode::Show,
+        },
+        c.now(),
+    );
     assert_eq!(e.snapshot(c.now(), 0).show_mode, ShowMode::Show);
 
     // Live transport still works.
     let ev = e.apply(Command::PauseTimer, c.now());
     assert!(ev.contains(&Event::TimerPaused));
     let ev = e.apply(Command::PauseAll, c.now());
-    assert!(ev.iter().all(|e| !matches!(e, Event::CommandRejected { .. })));
+    assert!(ev
+        .iter()
+        .all(|e| !matches!(e, Event::CommandRejected { .. })));
 
     // Unconfirmed reset rejected.
     let ev = e.apply(Command::ResetTimer { confirm: false }, c.now());
@@ -588,7 +595,12 @@ fn show_mode_blocks_structural_and_unconfirmed_reset() {
     assert_eq!(e.project().rundown.segments.len(), 3);
 
     // Exit Show Mode unlocks structural edits.
-    e.apply(Command::SetShowMode { mode: ShowMode::Setup }, c.now());
+    e.apply(
+        Command::SetShowMode {
+            mode: ShowMode::Setup,
+        },
+        c.now(),
+    );
     let ev = e.apply(Command::RemoveSegment { id }, c.now());
     assert!(ev.contains(&Event::RundownChanged));
     assert_eq!(e.project().rundown.segments.len(), 2);
@@ -605,7 +617,10 @@ fn message_preset_resolves_from_settings() {
     assert!(msg.flash);
     // Unknown preset: no-op.
     e.apply(Command::MessagePreset { n: 42 }, c.now());
-    assert!(e.snapshot(c.now(), 0).message.is_some(), "no-op leaves message");
+    assert!(
+        e.snapshot(c.now(), 0).message.is_some(),
+        "no-op leaves message"
+    );
 }
 
 #[test]
@@ -616,15 +631,16 @@ fn builtin_layouts_parse_and_reference_theme_tokens() {
     for layout in &layouts {
         assert!(!layout.components.is_empty());
         for comp in &layout.components {
-            for color in [&comp.style.color, &comp.style.background] {
-                if let Some(c) = color {
-                    if let Some(token) = c.strip_prefix('$') {
-                        assert!(
-                            token == "timer.auto" || theme.colors.contains_key(token),
-                            "layout {} references unknown color token {c}",
-                            layout.id
-                        );
-                    }
+            for c in [&comp.style.color, &comp.style.background]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(token) = c.strip_prefix('$') {
+                    assert!(
+                        token == "timer.auto" || theme.colors.contains_key(token),
+                        "layout {} references unknown color token {c}",
+                        layout.id
+                    );
                 }
             }
             if let Some(f) = &comp.style.font_family {
@@ -657,7 +673,10 @@ fn revision_counters_signal_freshness_exactly() {
     let seg = e.project().rundown.segments[0].clone();
     e.apply(
         Command::UpsertSegment {
-            segment: Segment { title: "Renamed".into(), ..seg },
+            segment: Segment {
+                title: "Renamed".into(),
+                ..seg
+            },
             at: None,
         },
         clock.now(),
@@ -674,10 +693,17 @@ fn revision_counters_signal_freshness_exactly() {
     assert_eq!(snap3.doc_rev, snap2.doc_rev + 1);
 
     // Show Mode rejections leave both untouched (state unchanged).
-    e.apply(Command::SetShowMode { mode: ShowMode::Show }, clock.now());
+    e.apply(
+        Command::SetShowMode {
+            mode: ShowMode::Show,
+        },
+        clock.now(),
+    );
     let before = e.snapshot(clock.now(), 4);
     let events = e.apply(
-        Command::SetRundown { rundown: Rundown::default() },
+        Command::SetRundown {
+            rundown: Rundown::default(),
+        },
         clock.now(),
     );
     assert!(matches!(events[0], Event::CommandRejected { .. }));

@@ -11,10 +11,7 @@ fn spawn_ack_engine(mut cmd_rx: mpsc::Receiver<RemoteRequest>) -> tokio::task::J
     tokio::spawn(async move {
         while let Some(req) = cmd_rx.recv().await {
             if let Some(reply) = req.reply {
-                let _ = reply.send(CommandAck::Applied {
-                    id: req.id,
-                    seq: 1,
-                });
+                let _ = reply.send(CommandAck::Applied { id: req.id, seq: 1 });
             }
         }
     })
@@ -63,9 +60,8 @@ async fn http_get(addr: std::net::SocketAddr, path: &str, pin: Option<&str>) -> 
     let pin_header = pin
         .map(|p| format!("X-ProTimer-Pin: {p}\r\n"))
         .unwrap_or_default();
-    let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: localhost\r\n{pin_header}Connection: close\r\n\r\n"
-    );
+    let req =
+        format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{pin_header}Connection: close\r\n\r\n");
     stream.write_all(req.as_bytes()).await.unwrap();
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).await.unwrap();
@@ -204,10 +200,7 @@ async fn v1_routes_serve_state_and_commands() {
         while let Some(req) = cmd_rx.recv().await {
             let _ = seen_tx.send(req.command.clone()).await;
             if let Some(reply) = req.reply {
-                let _ = reply.send(CommandAck::Applied {
-                    id: req.id,
-                    seq: 3,
-                });
+                let _ = reply.send(CommandAck::Applied { id: req.id, seq: 3 });
             }
         }
     });
@@ -215,8 +208,12 @@ async fn v1_routes_serve_state_and_commands() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let (status, _) = http_get(handle.http_addr, "/api/v1/state", None).await;
     assert_eq!(status, 200);
-    let (status, body) =
-        http_post(handle.http_addr, "/api/v1/command", r#"{"type":"next_cue"}"#).await;
+    let (status, body) = http_post(
+        handle.http_addr,
+        "/api/v1/command",
+        r#"{"type":"next_cue"}"#,
+    )
+    .await;
     assert_eq!(status, 200);
     let ack: CommandAck = serde_json::from_str(body.trim()).unwrap();
     assert!(matches!(ack, CommandAck::Applied { seq: 3, .. }));

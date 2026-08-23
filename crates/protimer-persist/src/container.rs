@@ -21,8 +21,8 @@ pub fn save_project(path: &Path, bundle: &ProjectBundle) -> Result<(), PersistEr
     {
         let file = File::create(&tmp)?;
         let mut zip = zip::ZipWriter::new(file);
-        let opts = SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
         // project.json carries everything except user layouts (split out below).
         let mut manifest = bundle.project.clone();
@@ -36,8 +36,8 @@ pub fn save_project(path: &Path, bundle: &ProjectBundle) -> Result<(), PersistEr
         }
 
         // Assets are already compressed image formats; store raw.
-        let stored = SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         for (id, bytes) in &bundle.assets {
             zip.start_file(format!("assets/{}", sanitize(id)), stored)?;
             zip.write_all(bytes)?;
