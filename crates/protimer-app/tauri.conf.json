@@ -26,16 +26,37 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "msi",
+      "nsis",
+      "deb",
+      "rpm",
+      "appimage",
+      "dmg",
+      "app"
+    ],
     "category": "Utility",
+    "publisher": "ProTimer",
+    "copyright": "Copyright (c) 2026 tech-specs and the ProTimer contributors",
     "shortDescription": "Professional speaker timer for live events",
+    "longDescription": "Rundown-driven speaker timer for professional event production: count-down/count-up with color thresholds, TRT and schedule diff, operator messaging, and multi-monitor confidence displays. Fully offline; optional closed-LAN remote control and OSC (Bitfocus Companion friendly).",
+    "licenseFile": "../../LICENSE",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.icns"
     ],
+    "linux": {
+      "deb": {
+        "section": "utils"
+      },
+      "rpm": {
+        "epoch": 0
+      }
+    },
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"
