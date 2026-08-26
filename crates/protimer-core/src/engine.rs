@@ -625,7 +625,7 @@ impl Engine {
                 next: self
                     .current_index
                     .map(|i| i + 1)
-                    .or(Some(0).filter(|_| self.current_index.is_none()))
+                    .or(self.current_index.is_none().then_some(0))
                     .and_then(|i| self.project.rundown.segments.get(i))
                     .map(cue_info),
             },
