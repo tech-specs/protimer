@@ -45,6 +45,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A vX.Y.Z tag must match tauri.conf.json's version, or the release
+      # name and every asset name silently disagree.
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(grep -o '"version": "[^"]*"' crates/protimer-app/tauri.conf.json | head -1 | cut -d'"' -f4)
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$VER" != "$TAG" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match tauri.conf.json version ${VER} — bump the version before tagging (see docs/RELEASING.md)"
+            exit 1
+          fi
+
       - name: Install Linux system dependencies
         if: matrix.name == 'linux'
         run: |
@@ -92,7 +106,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(python3 -c "import json;print(json.load(open('crates/protimer-app/tauri.conf.json'))['version'])")
+          VER=$(node -p "require('./crates/protimer-app/tauri.conf.json').version")
           mkdir -p dist
           cp target/release/bundle/msi/*.msi "dist/ProTimer_${VER}_x64.msi"
 
@@ -110,7 +124,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(python3 -c "import json;print(json.load(open('crates/protimer-app/tauri.conf.json'))['version'])")
+          VER=$(node -p "require('./crates/protimer-app/tauri.conf.json').version")
           mkdir -p dist
           stage() { # stage <glob> <dest-name>
             src=$(ls $1 2>/dev/null | head -1) || true

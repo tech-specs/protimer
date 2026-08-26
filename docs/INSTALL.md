@@ -5,7 +5,15 @@ Grab the file for your platform from the
 Every release ships a `SHA256SUMS.txt` you can verify downloads against:
 
 ```sh
+# Linux
 sha256sum -c --ignore-missing SHA256SUMS.txt
+# macOS
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+```
+
+```powershell
+# Windows (PowerShell) — compare against the matching line in SHA256SUMS.txt
+Get-FileHash .\ProTimer_<version>_x64.msi -Algorithm SHA256
 ```
 
 > **Unsigned builds.** ProTimer releases are not yet code-signed, so each OS
