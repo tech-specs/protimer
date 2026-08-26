@@ -1,5 +1,9 @@
 # ProTimer
 
+[![CI](https://github.com/tech-specs/protimer/actions/workflows/ci.yml/badge.svg)](https://github.com/tech-specs/protimer/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/tech-specs/protimer?include_prereleases&label=download)](https://github.com/tech-specs/protimer/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A professional speaker timer for event professionals: rundown-driven speaker
 countdowns, TRT (total run time) with count-up / count-down / schedule-diff,
 operator messaging, and multi-monitor confidence-display output — fully
@@ -9,6 +13,29 @@ Built with **Rust** (authoritative timing core) and **Tauri 2** (thin webview
 UI). The UI never owns time or show state: a monotonic-clock engine in Rust
 pushes ~10 Hz state snapshots to every display, so all monitors flip seconds
 in lockstep and paused timers can never drift.
+
+## Download
+
+Installers for every platform are on the
+**[latest release page](https://github.com/tech-specs/protimer/releases/latest)**
+— pick the file for your machine (full steps and unsigned-build notes in
+[docs/INSTALL.md](docs/INSTALL.md)):
+
+| Platform | File | Notes |
+|---|---|---|
+| **Windows 10/11** | `ProTimer_<version>_x64.msi` | Standard MSI installer |
+| Windows 10/11 | `ProTimer_<version>_x64-setup.exe` | Per-user install, no admin needed |
+| Windows, **air-gapped rigs** | `ProTimer_<version>_x64_offline.msi` | WebView2 runtime embedded — installs with zero internet |
+| **macOS 10.15+** (Intel + Apple Silicon) | `ProTimer_<version>_universal.dmg` | One universal build; right-click → Open on first launch |
+| **Debian / Ubuntu** | `ProTimer_<version>_amd64.deb` | `sudo apt install ./ProTimer_*.deb` |
+| **Fedora / RHEL** | `ProTimer_<version>_x86_64.rpm` | `sudo dnf install ./ProTimer_*.rpm` |
+| **Any Linux** | `ProTimer_<version>_amd64.AppImage` | `chmod +x`, then run |
+
+Every release includes `SHA256SUMS.txt` for download verification. Releases
+are built by [`release.yml`](.github/workflows/release.yml) with enforced
+size budgets (the standard installers stay in the tens of megabytes — this
+is a show tool, not an Electron app). See
+[docs/RELEASING.md](docs/RELEASING.md) for the release process.
 
 ## Features (Phase 1)
 
@@ -55,10 +82,10 @@ in lockstep and paused timers can never drift.
   `PROTIMER_LAN_PIN` auto-start the control server at launch;
   `PROTIMER_AUTO_OPEN=1` reopens configured outputs (kiosk mode)
 
-Roadmap: draft/preview/publish layouts, display health + preflight, bundled
-installers + signing/notarization CI, display-sleep prevention, per-output
-test patterns, rundown drag-reorder, split runtime checkpoints from document
-writes.
+Roadmap: draft/preview/publish layouts, `.ptshow` input hardening,
+signing/notarization for installers, structured audit log + diagnostics,
+accessibility modes (dense / high-visibility / reduced-flash), per-output
+test patterns, rundown drag-reorder.
 
 ## Repository layout
 
