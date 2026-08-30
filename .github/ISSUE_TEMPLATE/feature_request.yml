@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest a new capability or improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the gap or pain point clearly and concisely.
+    validations:
+      required: true
+
+  - type: textarea
+    id: real_show
+    attributes:
+      label: How does this come up in a real show?
+      description: >
+        Give a concrete scenario — the type of event, the role of the person
+        operating ProTimer, and the point in the show where this matters.
+        Real-world grounding helps enormously when scoping and prioritising.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed
+    attributes:
+      label: Proposed behaviour
+      description: >
+        Describe what you'd like to happen. Sketches, mockups, or references
+        to how other show tools handle this are all welcome.
+    validations:
+      required: false
