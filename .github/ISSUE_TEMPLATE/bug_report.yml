@@ -48,8 +48,8 @@ body:
     attributes:
       label: Optional features in use
       options:
-        - label: LAN remote was enabled
-        - label: OSC output was enabled
+        - label: LAN remote (HTTP/WS) was enabled
+        - label: OSC control (inbound) was enabled
 
   - type: textarea
     id: steps
