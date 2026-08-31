@@ -240,8 +240,8 @@
       saved = true;
       statusMsg = "Draft discarded — reverted to published";
     } else {
-      statusMsg = "Draft discarded";
-      saved = true;
+      statusMsg = "Draft discarded — layout is no longer saved";
+      saved = false;
     }
   }
 

@@ -73,6 +73,12 @@ fn command_variants() {
                 id: "user.stage".into(),
             },
         ),
+        (
+            "cmd_discard_layout_draft",
+            Command::DiscardLayoutDraft {
+                id: "user.stage".into(),
+            },
+        ),
     ];
     for (name, cmd) in &cmds {
         golden(name, cmd);

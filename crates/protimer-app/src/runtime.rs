@@ -160,7 +160,7 @@ fn describe(event: &Event) -> String {
         RundownChanged => "rundown edited".into(),
         ThemeChanged => "theme changed".into(),
         LayoutsChanged => "layouts published".into(),
-        LayoutDraftChanged => "layout draft saved".into(),
+        LayoutDraftChanged => "layout draft changed".into(),
         OutputsChanged => "outputs changed".into(),
         ProjectLoaded => "project loaded".into(),
         ShowModeChanged { mode } => format!("show mode -> {mode:?}").to_lowercase(),
