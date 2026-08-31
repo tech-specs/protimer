@@ -24,7 +24,7 @@ pub use ledger::{RunId, RunOutcome, SegmentRun};
 pub use message::{DisplayMessage, MessagePreset};
 pub use preflight::{document_checks, CheckStatus, PreflightCheck};
 pub use project::{MonitorRef, OutputConfig, Project, ProjectMeta, SchedulePolicy, Settings};
-pub use rundown::{Rundown, Segment, SegmentId, Thresholds};
+pub use rundown::{Rundown, Segment, SegmentId, Thresholds, TimeOfDay};
 pub use snapshot::{Phase, ShowMode, StateSnapshot};
 pub use timer::{ShowClock, SpeakerTimer, TrtMode};
 

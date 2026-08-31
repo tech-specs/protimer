@@ -711,3 +711,118 @@ fn revision_counters_signal_freshness_exactly() {
     assert_eq!(after.rundown_rev, before.rundown_rev);
     assert_eq!(after.doc_rev, before.doc_rev);
 }
+
+// ---- Time-of-day rundowns (issue #10) ----------------------------------
+//
+// Ballroom rundowns are wall-clock documents. These lock in what "behind
+// schedule" means once segments carry a scheduled start.
+
+/// Wall clock helper: epoch ms for a given time of day (the app passes
+/// epoch ms; the engine reduces it modulo a day).
+fn wall_at(h: u64, m: u64) -> u64 {
+    (h * 60 + m) * 60_000
+}
+
+fn scheduled_project() -> Project {
+    let mut p = Project::default();
+    p.settings.schedule_policy = SchedulePolicy::FixedSchedule;
+    p.rundown.segments = vec![
+        Segment::new("Opening", secs(600)).at(TimeOfDay::parse("09:00").unwrap()),
+        Segment::new("Keynote", secs(1200)).at(TimeOfDay::parse("09:10").unwrap()),
+        // Lunch is a hard anchor: it starts at noon whatever came before.
+        Segment::new("Lunch", secs(3600))
+            .at(TimeOfDay::parse("12:00").unwrap())
+            .anchored(),
+    ];
+    p
+}
+
+#[test]
+fn time_of_day_parses_and_formats() {
+    assert_eq!(TimeOfDay::parse("09:15").unwrap().minutes(), 555);
+    assert_eq!(TimeOfDay::parse(" 9:05 ").unwrap().minutes(), 545);
+    assert_eq!(TimeOfDay::parse("09:15").unwrap().format(), "09:15");
+    // Past midnight stays ordered but displays on a 24-hour clock.
+    assert_eq!(TimeOfDay::parse("26:30").unwrap().format(), "02:30");
+    assert!(TimeOfDay::parse("09:60").is_none());
+    assert!(TimeOfDay::parse("nope").is_none());
+    assert!(TimeOfDay::parse("915").is_none());
+}
+
+#[test]
+fn fixed_schedule_measures_against_the_clock() {
+    let mut e = Engine::new(scheduled_project());
+    let c = Clock::new();
+    e.apply(Command::StartTimer, c.now()); // enters Opening (09:00, 10 min)
+
+    // 09:08 — due to end at 09:10, so we are two minutes AHEAD.
+    let snap = e.snapshot(c.now(), wall_at(9, 8));
+    assert_eq!(snap.diff_ms, -2 * 60_000);
+
+    // 09:17 — seven minutes past the 09:10 due end: behind.
+    let snap = e.snapshot(c.now(), wall_at(9, 17));
+    assert_eq!(snap.diff_ms, 7 * 60_000);
+
+    // The cue carries its schedule so displays can show it.
+    let cue = snap.cue.current.unwrap();
+    assert_eq!(cue.scheduled_start_ms, Some(9 * 3_600_000));
+    assert!(!cue.anchor);
+}
+
+#[test]
+fn entering_a_hard_anchor_puts_the_show_back_on_schedule() {
+    let mut e = Engine::new(scheduled_project());
+    let mut c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(1800)); // Opening ran 30 min against a 10 min plan
+    e.apply(Command::NextCue, c.now()); // Keynote
+    c.advance(secs(1800));
+    e.apply(Command::NextCue, c.now()); // Lunch — the hard anchor
+
+    // At exactly noon, standing in the anchored segment, the show is on
+    // schedule by definition however badly the morning ran.
+    let snap = e.snapshot(c.now(), wall_at(12, 0));
+    assert_eq!(snap.diff_ms, -(3600 * 1000), "due to end at 13:00");
+    let cue = snap.cue.current.unwrap();
+    assert!(cue.anchor);
+
+    // History is preserved — the anchor moves the baseline, never the facts.
+    assert_eq!(e.ledger().len(), 3);
+    assert!(e
+        .ledger()
+        .iter()
+        .any(|r| r.title == "Opening" && r.actual == secs(1800)));
+}
+
+#[test]
+fn duration_only_rundowns_are_unaffected_by_the_clock_path() {
+    // No scheduled starts: the diff must stay exactly the duration-chain
+    // result regardless of what wall clock is supplied.
+    let (mut e, mut c) = engine();
+    e.apply(
+        Command::SetSchedulePolicy {
+            policy: SchedulePolicy::FixedSchedule,
+        },
+        c.now(),
+    );
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(700)); // 100s over a 600s plan
+    let by_clock = e.snapshot(c.now(), wall_at(14, 37)).diff_ms;
+    let by_chain = e.diff_ms(c.now());
+    assert_eq!(by_clock, by_chain);
+    assert_eq!(by_clock, 100_000);
+}
+
+#[test]
+fn flexible_policy_ignores_scheduled_starts() {
+    // Flexible rundown means "run in order, times are guidance" — the clock
+    // path must not engage even when the segments carry start times.
+    let mut project = scheduled_project();
+    project.settings.schedule_policy = SchedulePolicy::FlexibleRundown;
+    let mut e = Engine::new(project);
+    let mut c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(700));
+    let snap = e.snapshot(c.now(), wall_at(23, 45));
+    assert_eq!(snap.diff_ms, 100_000, "duration chain, not the clock");
+}

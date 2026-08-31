@@ -51,6 +51,14 @@ pub struct CueInfo {
     pub presenter: String,
     pub notes: String,
     pub planned_ms: u64,
+    /// Scheduled start as ms since local midnight, when the rundown carries
+    /// wall-clock times. `None` for duration-only rundowns.
+    #[serde(default)]
+    pub scheduled_start_ms: Option<i64>,
+    /// True when this segment is a hard anchor (starts at its scheduled
+    /// time regardless of overruns before it).
+    #[serde(default)]
+    pub anchor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

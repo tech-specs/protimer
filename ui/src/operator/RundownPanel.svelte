@@ -81,6 +81,8 @@
       planned: 600000,
       notes: "",
       thresholds: null,
+      scheduled_start: null,
+      anchor: false,
     };
     editTitle = editing.title;
     editPresenter = editing.presenter;

@@ -26,6 +26,9 @@ describe("wire contract", () => {
     expect(snap.trt.running).toBe(true);
     expect(typeof snap.diff_ms).toBe("number");
     expect(snap.cue.current?.title).toBe("Keynote");
+    // Time-of-day fields ride along even on duration-only rundowns.
+    expect(snap.cue.current).toHaveProperty("scheduled_start_ms");
+    expect(snap.cue.current?.anchor).toBe(false);
     expect(snap.cue.next?.title).toBe("Q&A");
     expect(snap.message?.text).toBe("SMILE");
     expect(typeof snap.flash_seq).toBe("number");
