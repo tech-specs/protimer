@@ -6,7 +6,7 @@ body:
     id: version
     attributes:
       label: ProTimer version
-      placeholder: "e.g. 0.3.1"
+      placeholder: "e.g. 0.1.0"
     validations:
       required: true
 
