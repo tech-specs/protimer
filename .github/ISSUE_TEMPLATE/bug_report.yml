@@ -1,0 +1,88 @@
+name: Bug report
+description: Report something that isn't working correctly.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: ProTimer version
+      placeholder: "e.g. 0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: "e.g. Windows 11 23H2, macOS 14.4, Ubuntu 24.04"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      options:
+        - MSI (standard)
+        - MSI (offline / WebView2 embedded)
+        - setup.exe (per-user)
+        - DMG (macOS)
+        - deb
+        - rpm
+        - AppImage
+        - Built from source
+    validations:
+      required: true
+
+  - type: textarea
+    id: monitor_setup
+    attributes:
+      label: Monitor / output setup
+      description: "How many displays? Which are confidence outputs? Any unusual resolution or scaling?"
+      placeholder: "e.g. 2 monitors — laptop 2560×1440 (operator) + 1920×1080 HDMI (stage output)"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: optional_features
+    attributes:
+      label: Optional features in use
+      options:
+        - label: LAN remote was enabled
+        - label: OSC output was enabled
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a new show
+        2. Add two segments
+        3. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: activity_log
+    attributes:
+      label: Operator activity-log excerpt
+      description: >
+        Open **Help → Activity Log** (or equivalent), reproduce the issue,
+        then paste the relevant lines here. Truncate to the useful section.
+      render: text
+    validations:
+      required: false
