@@ -98,6 +98,7 @@ jobs:
 
       - name: Run smoke test under Xvfb
         run: |
+          set -euo pipefail
           Xvfb :99 -screen 0 1280x800x24 &
           XVFB_PID=$!
           sleep 2
@@ -113,7 +114,17 @@ jobs:
           scrot --display :99 /tmp/smoke-screenshot.png
           STDDEV=$(convert /tmp/smoke-screenshot.png -format "%[standard-deviation]" info:)
           echo "Screenshot standard deviation: $STDDEV"
-          if [ "$(echo "$STDDEV < 1.0" | bc -l)" = "1" ]; then
+          # If the measurement tooling is missing or errors, STDDEV is empty
+          # or non-numeric — that must FAIL the gate, never silently pass it.
+          case "$STDDEV" in
+            ''|*[!0-9.eE+-]*)
+              echo "ERROR: could not measure the screenshot (got '$STDDEV')"
+              exit 1
+              ;;
+          esac
+          # awk instead of bc: awk is guaranteed on the runner, bc is not,
+          # and a missing bc would have made this assertion a no-op.
+          if awk -v s="$STDDEV" 'BEGIN { exit !(s < 1.0) }'; then
             echo "ERROR: screenshot appears uniformly blank (std-dev=$STDDEV)"
             exit 1
           fi
