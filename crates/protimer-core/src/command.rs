@@ -106,6 +106,16 @@ pub enum Command {
     UpsertLayout {
         layout: Layout,
     },
+    /// Promote a draft layout to published. Live displays refetch on the
+    /// resulting `layout_rev` bump. Blocked while Show Mode is armed.
+    PublishLayout {
+        id: String,
+    },
+    /// Drop unpublished editor work for `id` without touching the published
+    /// layout (if any).
+    DiscardLayoutDraft {
+        id: String,
+    },
     RemoveLayout {
         id: String,
     },
@@ -163,6 +173,8 @@ impl Command {
             | SetAutoStart { .. }
             | SetSchedulePolicy { .. }
             | UpsertLayout { .. }
+            | PublishLayout { .. }
+            | DiscardLayoutDraft { .. }
             | RemoveLayout { .. }
             | AssignLayout { .. }
             | SetOutputs { .. }

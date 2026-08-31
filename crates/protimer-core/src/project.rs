@@ -97,9 +97,16 @@ pub struct Project {
     pub rundown: Rundown,
     #[serde(default)]
     pub theme: Theme,
-    /// User layouts. Built-ins are referenced by id, never copied.
+    /// User layouts that are **published** (live on stage outputs).
+    /// Built-ins are referenced by id, never copied. Editor saves never
+    /// write here — see `layout_drafts`.
     #[serde(default)]
     pub layouts: Vec<Layout>,
+    /// Unpublished editor work. Same ids as published layouts (or brand-new
+    /// ids not yet published). Live displays ignore this list entirely —
+    /// they only render `layouts` (+ builtins) until an intentional publish.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout_drafts: Vec<Layout>,
     #[serde(default)]
     pub outputs: Vec<OutputConfig>,
 }
@@ -117,6 +124,7 @@ impl Default for Project {
             rundown: Rundown::default(),
             theme: Theme::default(),
             layouts: Vec::new(),
+            layout_drafts: Vec::new(),
             outputs: vec![OutputConfig {
                 window_id: "display-1".to_string(),
                 monitor: None,
@@ -127,8 +135,9 @@ impl Default for Project {
 }
 
 impl Project {
-    /// All layouts renderable in this project: built-ins plus user layouts.
-    /// User layouts shadow built-ins on id collision.
+    /// Published layouts renderable on live outputs: built-ins plus user
+    /// published layouts. Drafts are intentionally excluded — displays must
+    /// never see unpublished editor work.
     pub fn all_layouts(&self) -> Vec<Layout> {
         let mut out = Layout::builtins();
         for user in &self.layouts {
@@ -139,5 +148,18 @@ impl Project {
             }
         }
         out
+    }
+
+    /// Resolve the working copy for the editor: draft if present, else the
+    /// published layout (or builtin). Does not mutate the project.
+    pub fn layout_for_edit(&self, id: &str) -> Option<Layout> {
+        if let Some(d) = self.layout_drafts.iter().find(|l| l.id == id) {
+            return Some(d.clone());
+        }
+        self.all_layouts().into_iter().find(|l| l.id == id)
+    }
+
+    pub fn has_unpublished_draft(&self, id: &str) -> bool {
+        self.layout_drafts.iter().any(|l| l.id == id)
     }
 }

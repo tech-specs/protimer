@@ -192,7 +192,10 @@ export interface Project {
   settings: Settings;
   rundown: Rundown;
   theme: Theme;
+  /** Published layouts only — what live displays render. */
   layouts: Layout[];
+  /** Unpublished editor drafts; ignored by live outputs. */
+  layout_drafts?: Layout[];
   outputs: OutputConfig[];
 }
 
@@ -228,6 +231,8 @@ export type Command =
   | { type: "set_schedule_policy"; policy: SchedulePolicy }
   | { type: "set_show_mode"; mode: ShowMode }
   | { type: "upsert_layout"; layout: Layout }
+  | { type: "publish_layout"; id: string }
+  | { type: "discard_layout_draft"; id: string }
   | { type: "remove_layout"; id: string }
   | { type: "assign_layout"; window: string; layout_id: string }
   | { type: "set_outputs"; outputs: OutputConfig[] }
@@ -248,7 +253,10 @@ export interface MonitorInfo {
 export interface ConfigView {
   meta: ProjectMeta;
   theme: Theme;
-  layouts: Layout[]; // built-ins + user layouts
+  /** Published layouts (+ builtins). Live displays render from this list. */
+  layouts: Layout[];
+  /** Unpublished editor drafts. Never assigned to live outputs. */
+  layout_drafts: Layout[];
   outputs: OutputConfig[];
   settings: Settings;
   asset_ids: string[];

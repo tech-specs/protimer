@@ -34,7 +34,10 @@ pub(crate) fn require_control_window(window: &tauri::WebviewWindow) -> CmdResult
 pub struct ConfigView {
     pub meta: ProjectMeta,
     pub theme: Theme,
+    /// Published layouts (+ builtins). Live displays render from this list.
     pub layouts: Vec<Layout>,
+    /// Unpublished editor drafts. Never assigned to live outputs.
+    pub layout_drafts: Vec<Layout>,
     pub outputs: Vec<protimer_core::OutputConfig>,
     pub settings: Settings,
     pub asset_ids: Vec<String>,
@@ -90,6 +93,7 @@ pub fn get_config(state: State<AppState>) -> ConfigView {
         meta: project.meta.clone(),
         theme: project.theme.clone(),
         layouts: project.all_layouts(),
+        layout_drafts: project.layout_drafts.clone(),
         outputs: project.outputs.clone(),
         settings: project.settings.clone(),
         asset_ids: crate::state::relock(&state.assets)

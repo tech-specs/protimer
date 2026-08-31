@@ -32,6 +32,9 @@ pub enum Event {
     RundownChanged,
     ThemeChanged,
     LayoutsChanged,
+    /// Draft saved or discarded — live outputs are unaffected (`layout_rev`
+    /// does not bump).
+    LayoutDraftChanged,
     OutputsChanged,
     ProjectLoaded,
     ShowModeChanged {

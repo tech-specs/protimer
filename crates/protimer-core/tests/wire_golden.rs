@@ -67,6 +67,12 @@ fn command_variants() {
                 layout_id: "builtin.stage".into(),
             },
         ),
+        (
+            "cmd_publish_layout",
+            Command::PublishLayout {
+                id: "user.stage".into(),
+            },
+        ),
     ];
     for (name, cmd) in &cmds {
         golden(name, cmd);

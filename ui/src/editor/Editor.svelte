@@ -38,17 +38,33 @@
   let selectedId: string | null = $state(null);
   let snapSize = $state(8);
   let saved = $state(true);
+  let publishing = $state(false);
+  let statusMsg = $state<string | null>(null);
 
   const selected = $derived(
     layout?.components.find((c) => c.id === selectedId) ?? null,
   );
+  const hasDraft = $derived.by(() => {
+    const cfg = config;
+    const lay = layout;
+    if (!cfg || !lay) return false;
+    return cfg.layout_drafts.some((d) => d.id === lay.id);
+  });
+  const isPublished = $derived.by(() => {
+    const cfg = config;
+    const lay = layout;
+    if (!cfg || !lay || lay.id.startsWith("builtin.")) return false;
+    return cfg.layouts.some((l) => l.id === lay.id);
+  });
+  const showModeArmed = $derived.by(() => snapshot?.show_mode === "show");
 
   $effect(() => {
     (async () => {
       config = await getConfig();
       snapshot = await getSnapshot();
+      const draft = config.layout_drafts[0];
       const user = config.layouts.find((l) => !l.id.startsWith("builtin."));
-      startFrom(user ?? config.layouts[0]);
+      startFrom(draft ?? user ?? config.layouts[0]);
     })();
     const un = onSnapshot((snap) => (snapshot = snap));
     window.addEventListener("keydown", onKey);
@@ -58,16 +74,24 @@
     };
   });
 
+  function resolveWorkingCopy(src: Layout): Layout {
+    const draft = config?.layout_drafts.find((d) => d.id === src.id);
+    return structuredClone($state.snapshot((draft ?? src) as Layout));
+  }
+
   function startFrom(src: Layout | undefined) {
     if (!src) return newBlank();
-    const clone: Layout = structuredClone($state.snapshot(src) as Layout);
+    const clone = resolveWorkingCopy(src);
     if (clone.id.startsWith("builtin.")) {
       clone.id = `user.${clone.id.slice("builtin.".length)}-${Date.now().toString(36)}`;
       clone.name = `${clone.name} (copy)`;
+      saved = false;
+    } else {
+      saved = true;
     }
     layout = clone;
     selectedId = null;
-    saved = clone.id.startsWith("user.") ? false : true;
+    statusMsg = null;
   }
 
   function newBlank() {
@@ -163,14 +187,62 @@
     e.preventDefault();
   }
 
-  async function save() {
+  async function saveDraft() {
     if (!layout) return;
+    statusMsg = null;
     await dispatch({
       type: "upsert_layout",
       layout: $state.snapshot(layout) as Layout,
     });
     saved = true;
     config = await getConfig();
+    statusMsg = "Draft saved — live outputs unchanged";
+  }
+
+  async function publish() {
+    if (!layout) return;
+    statusMsg = null;
+    if (!saved) {
+      await saveDraft();
+    }
+    publishing = true;
+    try {
+      await dispatch({
+        type: "publish_layout",
+        id: layout.id,
+      });
+      config = await getConfig();
+      if (config.layout_drafts.some((d) => d.id === layout!.id)) {
+        statusMsg = showModeArmed
+          ? "Publish blocked while Show Mode is armed — draft kept"
+          : "Publish did not clear draft — check operator log";
+      } else {
+        statusMsg = "Published — stage outputs will refetch";
+      }
+    } catch (e) {
+      statusMsg = String(e);
+    } finally {
+      publishing = false;
+    }
+  }
+
+  async function discardDraft() {
+    if (!layout) return;
+    statusMsg = null;
+    await dispatch({
+      type: "discard_layout_draft",
+      id: layout.id,
+    });
+    config = await getConfig();
+    const published = config.layouts.find((l) => l.id === layout!.id);
+    if (published) {
+      layout = structuredClone(published);
+      saved = true;
+      statusMsg = "Draft discarded — reverted to published";
+    } else {
+      statusMsg = "Draft discarded";
+      saved = true;
+    }
   }
 
   function setStyleField(field: string, value: string | number | undefined) {
@@ -205,6 +277,14 @@
       </select>
       <button onclick={newBlank}>New blank</button>
       <span class="spacer"></span>
+      {#if hasDraft || !saved}
+        <span class="badge draft">Draft</span>
+      {:else if isPublished}
+        <span class="badge live">Published</span>
+      {/if}
+      {#if showModeArmed}
+        <span class="badge armed" title="Publish is blocked while Show Mode is armed">Show Mode</span>
+      {/if}
       <label class="row muted">
         Snap
         <select bind:value={snapSize}>
@@ -213,10 +293,24 @@
           <option value={16}>16 px</option>
         </select>
       </label>
-      <button class="primary" onclick={save} disabled={saved}>
-        {saved ? "Saved" : "Save layout"}
+      <button class="primary" onclick={saveDraft} disabled={saved}>
+        {saved ? "Draft saved" : "Save draft"}
       </button>
+      <button
+        class="primary"
+        onclick={publish}
+        disabled={publishing || showModeArmed || (!hasDraft && saved && isPublished)}
+        title={showModeArmed ? "Exit Show Mode to publish" : "Push draft to live outputs"}
+      >
+        Publish
+      </button>
+      {#if hasDraft}
+        <button onclick={discardDraft}>Discard draft</button>
+      {/if}
     </header>
+    {#if statusMsg}
+      <div class="status">{statusMsg}</div>
+    {/if}
 
     <main>
       <aside class="palette panel">
@@ -227,6 +321,7 @@
       </aside>
 
       <section class="canvas-wrap">
+        <div class="preview-label muted">Live preview (draft — not on stage)</div>
         <EditorCanvas
           bind:layout
           bind:selectedId
@@ -316,8 +411,12 @@
           </div>
         {/if}
 
-        <h2>Assign</h2>
-        <div class="muted small">Save, then pick this layout for an output in the operator's Displays panel.</div>
+        <h2>Publish</h2>
+        <div class="muted small">
+          Save draft to keep editor work without changing stage outputs.
+          Publish promotes the draft; live displays refetch on
+          <code>layout_rev</code>. Publish is blocked while Show Mode is armed.
+        </div>
       </aside>
     </main>
   </div>
@@ -328,19 +427,37 @@
 <style>
   .shell { display: flex; flex-direction: column; height: 100%; }
   header {
-    display: flex; align-items: center; gap: 10px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 8px 14px; border-bottom: 1px solid var(--border);
     background: var(--bg-panel);
   }
   .name { width: 220px; font-weight: 600; }
   .spacer { flex: 1; }
+  .status {
+    padding: 6px 14px; font-size: 12px; color: var(--fg-muted);
+    border-bottom: 1px solid var(--border);
+  }
+  .badge {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+    text-transform: uppercase; padding: 2px 8px; border-radius: 4px;
+  }
+  .badge.draft { background: #3b2f14; color: #f5a623; }
+  .badge.live { background: #143b24; color: #21c55d; }
+  .badge.armed { background: #3b1414; color: #ef4444; }
   main {
     flex: 1; display: grid; grid-template-columns: 170px 1fr 280px;
     gap: 10px; padding: 10px; min-height: 0;
   }
   .palette { overflow-y: auto; }
   .palette button { text-align: left; }
-  .canvas-wrap { min-width: 0; min-height: 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+  .canvas-wrap {
+    min-width: 0; min-height: 0; border-radius: 8px; overflow: hidden;
+    border: 1px solid var(--border); display: flex; flex-direction: column;
+  }
+  .preview-label {
+    font-size: 11px; padding: 4px 8px; border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
+  }
   .inspector { overflow-y: auto; }
   .grid4 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .grid4 label, .field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--fg-muted); }
