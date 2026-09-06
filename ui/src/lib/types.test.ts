@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Command, Layout, Project, StateSnapshot, Theme } from "./types";
+import { fmtTimeOfDay, parseTimeOfDay } from "./format";
 
 const FIXTURES = join(__dirname, "../../../crates/protimer-core/tests/fixtures/wire");
 
@@ -75,5 +76,35 @@ describe("wire contract", () => {
     expect(project.settings.schedule_policy).toBe("flexible_rundown");
     expect(project.outputs[0].window_id).toBe("display-1");
     expect(project.rundown.segments[0].planned).toBe(600000);
+  });
+});
+
+describe("time-of-day helpers", () => {
+  // These mirror Rust's TimeOfDay::parse/format — both sides must agree or a
+  // rundown means something different in the editor than in the engine.
+  it("parses the forms an operator actually types", () => {
+    expect(parseTimeOfDay("9:15")).toBe(555);
+    expect(parseTimeOfDay("09:15")).toBe(555);
+    expect(parseTimeOfDay("0915")).toBe(555);
+    expect(parseTimeOfDay("915")).toBe(555);
+    expect(parseTimeOfDay(" 9:05 ")).toBe(545);
+  });
+
+  it("rejects anything ambiguous rather than guessing", () => {
+    for (const bad of ["", "9", "9:60", "99:00", "nine", "9:1", "9:15pm"]) {
+      expect(parseTimeOfDay(bad)).toBeNull();
+    }
+  });
+
+  it("formats on a 24-hour clock, wrapping past midnight", () => {
+    expect(fmtTimeOfDay(555)).toBe("09:15");
+    expect(fmtTimeOfDay(0)).toBe("00:00");
+    expect(fmtTimeOfDay(1590)).toBe("02:30"); // 26:30 -> next day
+  });
+
+  it("round-trips", () => {
+    for (const t of ["00:00", "09:15", "12:00", "23:59"]) {
+      expect(fmtTimeOfDay(parseTimeOfDay(t)!)).toBe(t);
+    }
   });
 });

@@ -51,14 +51,31 @@ impl TimeOfDay {
         Self(minutes)
     }
 
-    /// Parse `H:MM` / `HH:MM` (24-hour). Returns `None` on anything else —
+    /// Parse `H:MM`, `HH:MM` or the colon-less `HHMM` form show documents
+    /// often use (`0915`). Minutes are always two digits, so `9:1` is
+    /// rejected rather than guessed at. Returns `None` on anything else —
     /// callers decide whether that is an error or simply "no scheduled
     /// start", so this never guesses.
+    ///
+    /// This mirrors `parseTimeOfDay` in `ui/src/lib/format.ts`; the two must
+    /// agree or a rundown means one thing in the editor and another in the
+    /// engine.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        let (h, m) = text.split_once(':')?;
-        let h: u32 = h.trim().parse().ok()?;
-        let m: u32 = m.trim().parse().ok()?;
+        let (h, m) = match text.split_once(':') {
+            Some((h, m)) => (h, m),
+            // Colon-less: the last two characters are the minutes.
+            None => text.split_at(text.len().checked_sub(2)?),
+        };
+        let (h, m) = (h.trim(), m.trim());
+        if m.len() != 2 || !m.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if h.is_empty() || h.len() > 2 || !h.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let h: u32 = h.parse().ok()?;
+        let m: u32 = m.parse().ok()?;
         if m > 59 || h > 47 {
             return None;
         }

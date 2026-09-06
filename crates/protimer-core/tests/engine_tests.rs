@@ -744,9 +744,15 @@ fn time_of_day_parses_and_formats() {
     assert_eq!(TimeOfDay::parse("09:15").unwrap().format(), "09:15");
     // Past midnight stays ordered but displays on a 24-hour clock.
     assert_eq!(TimeOfDay::parse("26:30").unwrap().format(), "02:30");
+    // Colon-less show-document form.
+    assert_eq!(TimeOfDay::parse("0915").unwrap().minutes(), 555);
+    assert_eq!(TimeOfDay::parse("915").unwrap().minutes(), 555);
     assert!(TimeOfDay::parse("09:60").is_none());
     assert!(TimeOfDay::parse("nope").is_none());
-    assert!(TimeOfDay::parse("915").is_none());
+    assert!(TimeOfDay::parse("48:00").is_none());
+    // Minutes are always two digits — "9:1" is ambiguous, not 09:01.
+    assert!(TimeOfDay::parse("9:1").is_none());
+    assert!(TimeOfDay::parse("9").is_none());
 }
 
 #[test]

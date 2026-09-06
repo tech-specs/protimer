@@ -1,9 +1,22 @@
 //! CSV rundown interchange. Producers live in Excel/Sheets; this is the
-//! bridge. Columns: title, presenter, duration, notes (header optional,
-//! extra columns ignored).
+//! bridge.
+//!
+//! Two shapes are accepted:
+//! - **With a header row** — columns are matched by NAME, in any order, so a
+//!   real producer rundown that leads with the time of day imports as-is.
+//!   A row counts as a header when it names a title column plus at least one
+//!   other known column.
+//!   Recognised: title/segment/name/item, presenter/speaker, duration/
+//!   length/planned, notes, start/time/scheduled, anchor/fixed/hard.
+//! - **Without a header** — the original positional order is assumed:
+//!   title, presenter, duration, notes.
+//!
+//! Start times never go through duration parsing: `09:00` as a duration
+//! means nine minutes (MM:SS), so mixing the two would silently corrupt a
+//! rundown.
 
 use crate::PersistError;
-use protimer_core::{Rundown, Segment};
+use protimer_core::{Rundown, Segment, TimeOfDay};
 use std::path::Path;
 use std::time::Duration;
 
@@ -66,14 +79,67 @@ pub fn format_duration(d: Duration) -> String {
     }
 }
 
-fn looks_like_header(fields: &[String]) -> bool {
-    fields
-        .first()
-        .map(|f| {
-            let f = f.trim().to_lowercase();
-            f == "title" || f == "segment" || f == "name" || f == "item"
-        })
-        .unwrap_or(false)
+/// Which column holds what, resolved from a header row.
+#[derive(Debug, Default, Clone, Copy)]
+struct Columns {
+    title: Option<usize>,
+    presenter: Option<usize>,
+    duration: Option<usize>,
+    notes: Option<usize>,
+    start: Option<usize>,
+    anchor: Option<usize>,
+}
+
+impl Columns {
+    /// Positional fallback: the layout this importer accepted before header
+    /// mapping existed, so headerless files keep working byte-for-byte.
+    fn positional() -> Self {
+        Self {
+            title: Some(0),
+            presenter: Some(1),
+            duration: Some(2),
+            notes: Some(3),
+            start: None,
+            anchor: None,
+        }
+    }
+
+    /// Read a header row, or `None` if this row doesn't look like one.
+    ///
+    /// A header must name a title column and at least one other known
+    /// column. That two-of-a-kind rule is what keeps a data row whose first
+    /// cell happens to read "Notes" from eating the first segment, while
+    /// still recognising a producer sheet that leads with the time.
+    fn from_header(fields: &[String]) -> Option<Self> {
+        let mut c = Self::default();
+        let mut matched = 0usize;
+        for (i, raw) in fields.iter().enumerate() {
+            let name = raw.trim().to_lowercase();
+            let slot = match name.as_str() {
+                "title" | "segment" | "name" | "item" => &mut c.title,
+                "presenter" | "speaker" => &mut c.presenter,
+                "duration" | "length" | "planned" => &mut c.duration,
+                "notes" | "note" => &mut c.notes,
+                "start" | "time" | "scheduled" | "start time" => &mut c.start,
+                "anchor" | "fixed" | "hard" => &mut c.anchor,
+                _ => continue,
+            };
+            // First occurrence wins; duplicate headers don't reshuffle.
+            if slot.is_none() {
+                *slot = Some(i);
+                matched += 1;
+            }
+        }
+        (c.title.is_some() && matched >= 2).then_some(c)
+    }
+}
+
+/// Truthy spellings a producer might put in an anchor column.
+fn parse_bool_field(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_lowercase().as_str(),
+        "1" | "y" | "yes" | "true" | "x" | "anchor" | "fixed" | "hard"
+    )
 }
 
 pub fn import_csv(path: &Path) -> Result<Rundown, PersistError> {
@@ -87,28 +153,35 @@ pub fn import_csv(path: &Path) -> Result<Rundown, PersistError> {
 
     let mut segments = Vec::new();
     let mut first = true;
+    let mut cols = Columns::positional();
     for record in reader.records() {
         let record = record?;
         let fields: Vec<String> = record.iter().map(|f| f.to_string()).collect();
         if first {
             first = false;
-            if looks_like_header(&fields) {
+            if let Some(mapped) = Columns::from_header(&fields) {
+                cols = mapped;
                 continue;
             }
         }
-        let title = fields.first().map(|s| s.trim()).unwrap_or("");
+        let cell = |idx: Option<usize>| -> &str {
+            idx.and_then(|i| fields.get(i))
+                .map(|s| s.trim())
+                .unwrap_or("")
+        };
+        let title = cell(cols.title);
         if title.is_empty() {
             continue;
         }
-        let presenter = fields.get(1).map(|s| s.trim()).unwrap_or("");
-        let duration = fields
-            .get(2)
-            .and_then(|s| parse_duration_field(s))
-            .unwrap_or(Duration::from_secs(600));
-        let notes = fields.get(3).map(|s| s.trim()).unwrap_or("");
+        let duration =
+            parse_duration_field(cell(cols.duration)).unwrap_or(Duration::from_secs(600));
         let mut seg = Segment::new(title, duration);
-        seg.presenter = presenter.to_string();
-        seg.notes = notes.to_string();
+        seg.presenter = cell(cols.presenter).to_string();
+        seg.notes = cell(cols.notes).to_string();
+        // Times use TimeOfDay only — never the duration parser (see the
+        // module note: "09:00" as a duration is nine minutes).
+        seg.scheduled_start = TimeOfDay::parse(cell(cols.start));
+        seg.anchor = seg.scheduled_start.is_some() && parse_bool_field(cell(cols.anchor));
         segments.push(seg);
     }
     Ok(Rundown { segments })
@@ -116,13 +189,17 @@ pub fn import_csv(path: &Path) -> Result<Rundown, PersistError> {
 
 pub fn export_csv(path: &Path, rundown: &Rundown) -> Result<(), PersistError> {
     let mut writer = csv::Writer::from_path(path)?;
-    writer.write_record(["title", "presenter", "duration", "notes"])?;
+    // start/anchor are appended AFTER the original four, so a consumer
+    // reading only the historical columns is unaffected.
+    writer.write_record(["title", "presenter", "duration", "notes", "start", "anchor"])?;
     for seg in &rundown.segments {
         writer.write_record([
             seg.title.as_str(),
             seg.presenter.as_str(),
             &format_duration(seg.planned),
             seg.notes.as_str(),
+            &seg.scheduled_start.map(|t| t.format()).unwrap_or_default(),
+            if seg.anchor { "yes" } else { "" },
         ])?;
     }
     writer.flush()?;
@@ -181,6 +258,56 @@ mod tests {
     }
 
     #[test]
+    fn header_columns_map_by_name_in_any_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("producer.csv");
+        // A real producer rundown: time first, header names that aren't ours,
+        // and a start column whose values would parse as durations too.
+        let data = "Start,Segment,Speaker,Length,Anchor,Note\n\
+            09:00,Doors,,30,,house open\n\
+            09:30,Welcome,Alex,10,,\n\
+            12:00,Lunch,,60,yes,hard stop\n";
+        std::fs::write(&path, data).unwrap();
+
+        let r = import_csv(&path).unwrap();
+        assert_eq!(r.segments.len(), 3);
+        // "09:00" in the start column is 9am, NOT the nine minutes the
+        // duration parser would read it as.
+        assert_eq!(r.segments[0].scheduled_start, TimeOfDay::parse("09:00"));
+        assert_eq!(r.segments[0].planned, Duration::from_secs(30 * 60));
+        assert_eq!(r.segments[0].notes, "house open");
+        assert_eq!(r.segments[1].presenter, "Alex");
+        assert!(!r.segments[1].anchor);
+        assert_eq!(r.segments[2].scheduled_start.unwrap().minutes(), 12 * 60);
+        assert!(r.segments[2].anchor);
+    }
+
+    #[test]
+    fn an_anchor_without_a_start_time_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("loose.csv");
+        std::fs::write(&path, "Title,Duration,Anchor\nFloater,15,yes\n").unwrap();
+        let r = import_csv(&path).unwrap();
+        // Anchoring means "start at this clock time"; with no time it is
+        // meaningless, so it must not survive import.
+        assert_eq!(r.segments[0].scheduled_start, None);
+        assert!(!r.segments[0].anchor);
+    }
+
+    #[test]
+    fn headerless_files_keep_the_original_positional_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.csv");
+        std::fs::write(&path, "Welcome,Alex,5:00,mic check\n").unwrap();
+        let r = import_csv(&path).unwrap();
+        assert_eq!(r.segments[0].title, "Welcome");
+        assert_eq!(r.segments[0].presenter, "Alex");
+        assert_eq!(r.segments[0].planned, Duration::from_secs(300));
+        assert_eq!(r.segments[0].notes, "mic check");
+        assert_eq!(r.segments[0].scheduled_start, None);
+    }
+
+    #[test]
     fn export_import_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("out.csv");
@@ -199,5 +326,35 @@ mod tests {
         assert_eq!(back.segments[0].planned, Duration::from_secs(3725));
         assert_eq!(back.segments[0].notes, "note, with comma");
         assert_eq!(back.segments[1].planned, Duration::from_secs(90));
+    }
+
+    #[test]
+    fn schedule_survives_export_and_reimport() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sched.csv");
+        let mut rundown = Rundown::default();
+        rundown.segments.push(
+            Segment::new("Welcome", Duration::from_secs(600))
+                .at(TimeOfDay::parse("09:00").unwrap()),
+        );
+        rundown.segments.push(
+            Segment::new("Lunch", Duration::from_secs(3600))
+                .at(TimeOfDay::parse("12:00").unwrap())
+                .anchored(),
+        );
+        rundown
+            .segments
+            .push(Segment::new("Open floor", Duration::from_secs(900)));
+
+        export_csv(&path, &rundown).unwrap();
+        let back = import_csv(&path).unwrap();
+        assert_eq!(back.segments.len(), 3);
+        assert_eq!(back.segments[0].scheduled_start.unwrap().minutes(), 9 * 60);
+        assert!(!back.segments[0].anchor);
+        assert_eq!(back.segments[1].scheduled_start.unwrap().minutes(), 12 * 60);
+        assert!(back.segments[1].anchor);
+        assert_eq!(back.segments[1].planned, Duration::from_secs(3600));
+        // Untimed segments stay untimed.
+        assert_eq!(back.segments[2].scheduled_start, None);
     }
 }

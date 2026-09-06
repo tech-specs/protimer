@@ -80,6 +80,12 @@ pub fn document_checks(project: &Project, asset_ids: &[String]) -> Vec<Preflight
         }
     }
 
+    // Schedule feasibility. Only meaningful once a rundown carries clock
+    // times; duration-only shows skip this entirely.
+    if let Some(check) = schedule_check(project) {
+        out.push(check);
+    }
+
     // Thresholds: red must trip at or after amber has (red <= amber), both
     // meaningful vs the shortest planned segment.
     let t = project.settings.default_thresholds;
@@ -169,6 +175,92 @@ pub fn document_checks(project: &Project, asset_ids: &[String]) -> Vec<Preflight
     out
 }
 
+/// Does the plan physically fit between its hard anchors?
+///
+/// Every hard anchor is a promise to a third party — a satellite window, a
+/// caterer, a broadcast hit — so the interesting question is whether the
+/// segments leading up to one can actually finish before it. For each
+/// anchor we sum the planned time since the previous anchor (or the first
+/// scheduled start) and compare it to the gap on the clock.
+///
+/// Warnings only. An overbooked morning is a real show that the operator
+/// already knows about and intends to run; preflight says it out loud and
+/// gets out of the way. Returns `None` when the rundown has no clock times
+/// at all, so duration-only projects see no schedule line.
+fn schedule_check(project: &Project) -> Option<PreflightCheck> {
+    let segs = &project.rundown.segments;
+    if !segs.iter().any(|s| s.scheduled_start.is_some()) {
+        return None;
+    }
+
+    let mut problems: Vec<String> = Vec::new();
+
+    // Scheduled starts that run backwards: almost always a typo (or a show
+    // crossing midnight that should be written 25:30, not 01:30).
+    let mut prev: Option<(&str, crate::rundown::TimeOfDay)> = None;
+    for seg in segs {
+        if let Some(start) = seg.scheduled_start {
+            if let Some((prev_title, prev_start)) = prev {
+                if start < prev_start {
+                    problems.push(format!(
+                        "\"{}\" is scheduled at {}, before \"{}\" at {}",
+                        seg.title,
+                        start.format(),
+                        prev_title,
+                        prev_start.format()
+                    ));
+                }
+            }
+            prev = Some((seg.title.as_str(), start));
+        }
+    }
+
+    // Anchor feasibility: planned time since the last anchor vs. the gap.
+    let mut cursor: Option<crate::rundown::TimeOfDay> = None;
+    let mut planned_since = std::time::Duration::ZERO;
+    for seg in segs {
+        if let Some(start) = seg.scheduled_start {
+            if seg.anchor {
+                if let Some(from) = cursor {
+                    let gap_min = start.minutes().saturating_sub(from.minutes());
+                    let planned_min = planned_since.as_secs() / 60;
+                    if planned_min > gap_min as u64 {
+                        problems.push(format!(
+                            "\"{}\" is anchored at {} but the segments before it plan {} from {} ({} over)",
+                            seg.title,
+                            start.format(),
+                            fmt_minutes(planned_min),
+                            from.format(),
+                            fmt_minutes(planned_min - gap_min as u64),
+                        ));
+                    }
+                }
+                // An anchor restarts the arithmetic: whatever happens before
+                // it, the show resumes on the clock here.
+                cursor = Some(start);
+                planned_since = std::time::Duration::ZERO;
+            } else if cursor.is_none() {
+                cursor = Some(start);
+            }
+        }
+        planned_since += seg.planned;
+    }
+
+    Some(if problems.is_empty() {
+        PreflightCheck::pass("schedule", "Schedule")
+    } else {
+        PreflightCheck::warn("schedule", "Schedule", problems.join("; "))
+    })
+}
+
+fn fmt_minutes(total: u64) -> String {
+    match (total / 60, total % 60) {
+        (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h{m:02}m"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +324,86 @@ mod tests {
         p.settings.default_thresholds.red_remaining = Duration::from_secs(30);
         let checks = document_checks(&p, &[]);
         assert_eq!(by_id(&checks, "thresholds").status, CheckStatus::Warn);
+    }
+
+    fn at(title: &str, mins: u64, start: &str) -> Segment {
+        Segment::new(title, Duration::from_secs(mins * 60))
+            .at(crate::rundown::TimeOfDay::parse(start).unwrap())
+    }
+
+    #[test]
+    fn duration_only_rundowns_get_no_schedule_line() {
+        let checks = document_checks(&base_project(), &[]);
+        assert!(checks.iter().all(|c| c.id != "schedule"));
+    }
+
+    #[test]
+    fn a_schedule_that_fits_its_anchors_passes() {
+        let mut p = base_project();
+        p.rundown.segments = vec![
+            at("Welcome", 30, "09:00"),
+            at("Keynote", 60, "09:30"),
+            at("Lunch", 60, "12:00").anchored(),
+        ];
+        let checks = document_checks(&p, &[]);
+        assert_eq!(by_id(&checks, "schedule").status, CheckStatus::Pass);
+    }
+
+    #[test]
+    fn segments_that_overrun_a_hard_anchor_warn() {
+        let mut p = base_project();
+        // 09:00 + 3h20m of plan lands at 12:20 — twenty minutes into lunch.
+        p.rundown.segments = vec![
+            at("Welcome", 20, "09:00"),
+            Segment::new("Keynote", Duration::from_secs(180 * 60)),
+            at("Lunch", 60, "12:00").anchored(),
+        ];
+        let c = by_id(&document_checks(&p, &[]), "schedule").clone();
+        assert_eq!(c.status, CheckStatus::Warn);
+        let detail = c.detail.unwrap();
+        assert!(detail.contains("Lunch"), "{detail}");
+        assert!(detail.contains("3h20m"), "{detail}");
+        assert!(detail.contains("20m over"), "{detail}");
+    }
+
+    #[test]
+    fn an_anchor_resets_the_arithmetic_for_the_next_one() {
+        let mut p = base_project();
+        // The morning overruns lunch, but the afternoon fits between lunch
+        // and the 17:00 anchor — only the first anchor should be reported.
+        p.rundown.segments = vec![
+            at("Welcome", 240, "09:00"),
+            at("Lunch", 60, "12:00").anchored(),
+            Segment::new("Workshops", Duration::from_secs(120 * 60)),
+            at("Awards", 30, "17:00").anchored(),
+        ];
+        let c = by_id(&document_checks(&p, &[]), "schedule").clone();
+        assert_eq!(c.status, CheckStatus::Warn);
+        let detail = c.detail.unwrap();
+        assert!(detail.contains("Lunch"), "{detail}");
+        assert!(!detail.contains("Awards"), "{detail}");
+    }
+
+    #[test]
+    fn scheduled_starts_running_backwards_warn() {
+        let mut p = base_project();
+        p.rundown.segments = vec![at("Welcome", 30, "14:00"), at("Keynote", 60, "09:30")];
+        let c = by_id(&document_checks(&p, &[]), "schedule").clone();
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.detail.unwrap().contains("before"));
+    }
+
+    #[test]
+    fn schedule_problems_never_block_arming() {
+        let mut p = base_project();
+        p.rundown.segments = vec![
+            at("Welcome", 600, "09:00"),
+            at("Lunch", 60, "12:00").anchored(),
+        ];
+        // Overbooked mornings are real shows: warn, never fail.
+        assert!(document_checks(&p, &[])
+            .iter()
+            .all(|c| c.status != CheckStatus::Fail));
     }
 
     #[test]
