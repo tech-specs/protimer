@@ -171,6 +171,13 @@ impl AppState {
     }
 }
 
+pub fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,11 +230,4 @@ mod tests {
         s.tod_from(700_000, NINE_AM, true);
         assert_eq!(s.tod_from(699_999, NINE_AM, true), NINE_AM);
     }
-}
-
-pub fn wall_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
