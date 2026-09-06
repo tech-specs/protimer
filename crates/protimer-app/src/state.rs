@@ -192,7 +192,8 @@ mod tests {
     #[test]
     fn an_armed_show_keeps_counting_past_midnight() {
         let s = state();
-        s.tod_from(700_000, 23 * 3_600_000, true); // 23:00, show running
+        // 23:00, show running.
+        s.tod_from(700_000, 23 * 3_600_000, true);
         // 02:00 the next morning is 26:00 on the show's own day — the form
         // TimeOfDay uses for a past-midnight scheduled start.
         assert_eq!(s.tod_from(700_001, TWO_AM, true), 26 * 3_600_000);
