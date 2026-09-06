@@ -17,6 +17,9 @@ protimer-core = { path = "../protimer-core" }
 protimer-persist = { path = "../protimer-persist" }
 protimer-server = { path = "../protimer-server" }
 local-ip-address = "0.6"
+# Local calendar time: scheduled starts are LOCAL wall-clock labels, and
+# only the OS knows the zone. Clock feature only; no formatting/parsing.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"

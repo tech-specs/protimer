@@ -142,17 +142,24 @@
     const out = new Map<string, number>();
     const live = snapshot.cue.index;
     if (live == null || segments.length === 0) return out;
+    // Carried in milliseconds and converted only when storing: accumulating
+    // rounded minutes drifts a full minute around boundaries (09:00:50 with
+    // 20s left would project the next start at 09:00, not 09:01).
     const nowDate = new Date(snapshot.clock_ms);
-    let cursor = nowDate.getHours() * 60 + nowDate.getMinutes();
+    let cursor =
+      nowDate.getHours() * 3600000 +
+      nowDate.getMinutes() * 60000 +
+      nowDate.getSeconds() * 1000 +
+      nowDate.getMilliseconds();
     for (let i = live; i < segments.length; i++) {
       const seg = segments[i];
       if (seg.anchor && seg.scheduled_start != null) {
-        cursor = seg.scheduled_start;
+        cursor = seg.scheduled_start * 60000;
       }
-      out.set(seg.id, cursor);
+      out.set(seg.id, Math.floor(cursor / 60000));
       const spent =
         i === live ? Math.max(0, snapshot.timer.remaining_ms) : seg.planned;
-      cursor += Math.round(spent / 60000);
+      cursor += spent;
     }
     return out;
   });

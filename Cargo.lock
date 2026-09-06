@@ -2919,6 +2919,7 @@ dependencies = [
 name = "protimer-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dirs",
  "local-ip-address",
  "protimer-core",

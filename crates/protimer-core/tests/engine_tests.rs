@@ -717,10 +717,11 @@ fn revision_counters_signal_freshness_exactly() {
 // Ballroom rundowns are wall-clock documents. These lock in what "behind
 // schedule" means once segments carry a scheduled start.
 
-/// Wall clock helper: epoch ms for a given time of day (the app passes
-/// epoch ms; the engine reduces it modulo a day).
-fn wall_at(h: u64, m: u64) -> u64 {
-    (h * 60 + m) * 60_000
+/// Local time of day in ms, measured from midnight on the show day — what
+/// the app computes from the local calendar and hands to `snapshot_at`.
+/// Hours past 24 are legal and mean "the small hours of the next morning".
+fn tod(h: i64, m: i64) -> Option<i64> {
+    Some((h * 60 + m) * 60_000)
 }
 
 fn scheduled_project() -> Project {
@@ -753,6 +754,67 @@ fn time_of_day_parses_and_formats() {
     // Minutes are always two digits — "9:1" is ambiguous, not 09:01.
     assert!(TimeOfDay::parse("9:1").is_none());
     assert!(TimeOfDay::parse("9").is_none());
+    // Internal whitespace is rejected here exactly as the UI parser rejects
+    // it: a cell must never mean one thing in Rust and another in the editor.
+    for ambiguous in ["9 :15", "9: 15", "9 15", "0 915"] {
+        assert!(TimeOfDay::parse(ambiguous).is_none(), "{ambiguous:?}");
+    }
+    // Multi-byte input must not panic on the colon-less path.
+    assert!(TimeOfDay::parse("9é5").is_none());
+    assert!(TimeOfDay::parse("naïve").is_none());
+}
+
+#[test]
+fn a_show_running_past_midnight_keeps_counting_up() {
+    // 02:30 on a show that started yesterday morning is 26:30 on ITS day,
+    // which is how the rundown writes it. The app measures the time of day
+    // from the show day's midnight for exactly this reason; if it snapped
+    // back to zero at midnight the show would read as 22 hours early.
+    let mut p = Project::default();
+    p.settings.schedule_policy = SchedulePolicy::FixedSchedule;
+    p.rundown.segments =
+        vec![Segment::new("Last set", secs(1800)).at(TimeOfDay::parse("26:00").unwrap())];
+    let mut e = Engine::new(p);
+    let c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+
+    // 02:20 the next morning = 26:20; due to end at 26:30, so ten early.
+    assert_eq!(e.snapshot_at(c.now(), 0, tod(26, 20)).diff_ms, -10 * 60_000);
+    // 02:45 = 26:45: fifteen behind.
+    assert_eq!(e.snapshot_at(c.now(), 0, tod(26, 45)).diff_ms, 15 * 60_000);
+}
+
+#[test]
+fn a_snapshot_with_no_time_of_day_uses_the_duration_chain() {
+    // The plain `snapshot` is the no-clock path: callers that cannot supply
+    // a local time of day (tests, the LAN server's own snapshots) must get
+    // the old answer, never a UTC-flavoured guess at one.
+    let mut e = Engine::new(scheduled_project());
+    let mut c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(900)); // 300s over the 600s Opening
+    assert_eq!(e.snapshot(c.now(), 1_700_000_000_000).diff_ms, 300_000);
+    assert_eq!(e.snapshot(c.now(), 0).diff_ms, e.diff_ms(c.now()));
+}
+
+#[test]
+fn an_anchor_without_a_scheduled_start_does_not_move_the_baseline() {
+    // Every entry path refuses this combination, but a hand-edited or
+    // externally generated project file can still carry it. It must not
+    // silently forgive an overrun.
+    let mut p = Project::default();
+    p.settings.schedule_policy = SchedulePolicy::FixedSchedule;
+    let mut loose = Segment::new("Floater", secs(600));
+    loose.anchor = true; // no scheduled_start
+    p.rundown.segments = vec![Segment::new("Opening", secs(600)), loose];
+    let mut e = Engine::new(p);
+    let mut c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(1200)); // Opening ran 10 min long
+    e.apply(Command::NextCue, c.now());
+
+    // The 10 minutes of overrun are still on the books.
+    assert_eq!(e.diff_ms(c.now()), 600_000);
 }
 
 #[test]
@@ -762,11 +824,11 @@ fn fixed_schedule_measures_against_the_clock() {
     e.apply(Command::StartTimer, c.now()); // enters Opening (09:00, 10 min)
 
     // 09:08 — due to end at 09:10, so we are two minutes AHEAD.
-    let snap = e.snapshot(c.now(), wall_at(9, 8));
+    let snap = e.snapshot_at(c.now(), 0, tod(9, 8));
     assert_eq!(snap.diff_ms, -2 * 60_000);
 
     // 09:17 — seven minutes past the 09:10 due end: behind.
-    let snap = e.snapshot(c.now(), wall_at(9, 17));
+    let snap = e.snapshot_at(c.now(), 0, tod(9, 17));
     assert_eq!(snap.diff_ms, 7 * 60_000);
 
     // The cue carries its schedule so displays can show it.
@@ -787,7 +849,7 @@ fn entering_a_hard_anchor_puts_the_show_back_on_schedule() {
 
     // At exactly noon, standing in the anchored segment, the show is on
     // schedule by definition however badly the morning ran.
-    let snap = e.snapshot(c.now(), wall_at(12, 0));
+    let snap = e.snapshot_at(c.now(), 0, tod(12, 0));
     assert_eq!(snap.diff_ms, -(3600 * 1000), "due to end at 13:00");
     let cue = snap.cue.current.unwrap();
     assert!(cue.anchor);
@@ -813,7 +875,7 @@ fn duration_only_rundowns_are_unaffected_by_the_clock_path() {
     );
     e.apply(Command::StartTimer, c.now());
     c.advance(secs(700)); // 100s over a 600s plan
-    let by_clock = e.snapshot(c.now(), wall_at(14, 37)).diff_ms;
+    let by_clock = e.snapshot_at(c.now(), 0, tod(14, 37)).diff_ms;
     let by_chain = e.diff_ms(c.now());
     assert_eq!(by_clock, by_chain);
     assert_eq!(by_clock, 100_000);
@@ -829,6 +891,6 @@ fn flexible_policy_ignores_scheduled_starts() {
     let mut c = Clock::new();
     e.apply(Command::StartTimer, c.now());
     c.advance(secs(700));
-    let snap = e.snapshot(c.now(), wall_at(23, 45));
+    let snap = e.snapshot_at(c.now(), 0, tod(23, 45));
     assert_eq!(snap.diff_ms, 100_000, "duration chain, not the clock");
 }

@@ -64,10 +64,17 @@ impl TimeOfDay {
         let text = text.trim();
         let (h, m) = match text.split_once(':') {
             Some((h, m)) => (h, m),
-            // Colon-less: the last two characters are the minutes.
-            None => text.split_at(text.len().checked_sub(2)?),
+            // Colon-less: the last two bytes are the minutes. `get` rather
+            // than `split_at` — a multi-byte character straddling the cut
+            // would panic, and this parses arbitrary CSV cells.
+            None => {
+                let cut = text.len().checked_sub(2)?;
+                (text.get(..cut)?, text.get(cut..)?)
+            }
         };
-        let (h, m) = (h.trim(), m.trim());
+        // Deliberately NOT trimmed: only the whole string is. "9 :15" and
+        // "9 15" are rejected here exactly as parseTimeOfDay rejects them,
+        // so a cell never means one thing in Rust and another in the editor.
         if m.len() != 2 || !m.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }

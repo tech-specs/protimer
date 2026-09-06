@@ -2,7 +2,7 @@ use protimer_core::{Engine, StateSnapshot};
 use protimer_persist::{Assets, RecoveryData};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 use tokio::sync::watch;
@@ -75,6 +75,10 @@ pub struct AppState {
     /// Held while Show Mode is armed; released (and the OS lock with it) on
     /// disarm or app exit.
     pub sleep_inhibitor: Mutex<Option<crate::sleep::SleepInhibitor>>,
+    /// The show day, as a local calendar day number, that scheduled starts
+    /// are measured from. `NO_SHOW_DAY` until the first time of day is asked
+    /// for. See [`AppState::local_tod_ms`].
+    show_day: AtomicI64,
 }
 
 impl AppState {
@@ -92,6 +96,7 @@ impl AppState {
             lan_pin_required: Mutex::new(false),
             display_beats: Mutex::new(HashMap::new()),
             sleep_inhibitor: Mutex::new(None),
+            show_day: AtomicI64::new(NO_SHOW_DAY),
         }
     }
 }
@@ -116,6 +121,107 @@ pub fn relock<'a, T>(m: &'a Mutex<T>) -> std::sync::MutexGuard<'a, T> {
         eprintln!("mutex poisoned; recovering (a previous holder panicked)");
         poisoned.into_inner()
     })
+}
+
+const NO_SHOW_DAY: i64 = i64::MIN;
+
+impl AppState {
+    /// Local wall-clock time of day in ms, measured from midnight **on the
+    /// show day** — the calendar day the running show started on.
+    ///
+    /// Two things this must get right, and epoch arithmetic gets both wrong:
+    ///
+    /// - **Time zone.** `scheduled_start` is a local label ("12:00 lunch").
+    ///   Taking `epoch_ms % 24h` would answer in UTC, so every schedule
+    ///   would be off by the local offset everywhere but Greenwich. The
+    ///   local hour/minute/second is read from the calendar instead, which
+    ///   also keeps a DST shift meaning what the wall clock in the room
+    ///   says.
+    /// - **Past midnight.** A show that runs to 02:30 is at 26:30 on its own
+    ///   day, which is how [`protimer_core::TimeOfDay`] stores it. Snapping
+    ///   back to zero at midnight would read as being nineteen hours early.
+    ///   So while the show is armed the day stays put and the clock counts
+    ///   past 24 h; the day re-anchors once the show is disarmed, or if the
+    ///   app has simply been left open (beyond the 48 h `TimeOfDay` range).
+    pub fn local_tod_ms(&self, armed: bool) -> i64 {
+        use chrono::{Datelike, Local, Timelike};
+        let now = Local::now();
+        let t = now.time();
+        let ms_today = (t.num_seconds_from_midnight() as i64) * 1000
+            + (t.nanosecond() / 1_000_000).min(999) as i64;
+        self.tod_from(now.date_naive().num_days_from_ce() as i64, ms_today, armed)
+    }
+
+    /// The show-day arithmetic of [`AppState::local_tod_ms`], separated from
+    /// the calendar so it can be tested without waiting for midnight.
+    fn tod_from(&self, today: i64, ms_today: i64, armed: bool) -> i64 {
+        let base = self.show_day.load(Ordering::Relaxed);
+        // Re-anchor when there is no show day yet, when the show is not
+        // running (so tomorrow's show starts from tomorrow's midnight), when
+        // the clock went backwards, or when more than one day has passed —
+        // beyond that the value would leave TimeOfDay's 48 h range and the
+        // app has plainly just been left open.
+        let base = if base == NO_SHOW_DAY || !armed || today < base || today - base > 1 {
+            self.show_day.store(today, Ordering::Relaxed);
+            today
+        } else {
+            base
+        };
+        ms_today + 86_400_000 * (today - base)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> AppState {
+        AppState::new(PathBuf::from("/nonexistent"))
+    }
+
+    const NINE_AM: i64 = 9 * 3_600_000;
+    const TWO_AM: i64 = 2 * 3_600_000;
+
+    #[test]
+    fn an_ordinary_day_is_just_the_time_of_day() {
+        let s = state();
+        assert_eq!(s.tod_from(700_000, NINE_AM, false), NINE_AM);
+        assert_eq!(s.tod_from(700_000, NINE_AM, true), NINE_AM);
+    }
+
+    #[test]
+    fn an_armed_show_keeps_counting_past_midnight() {
+        let s = state();
+        s.tod_from(700_000, 23 * 3_600_000, true); // 23:00, show running
+        // 02:00 the next morning is 26:00 on the show's own day — the form
+        // TimeOfDay uses for a past-midnight scheduled start.
+        assert_eq!(s.tod_from(700_001, TWO_AM, true), 26 * 3_600_000);
+    }
+
+    #[test]
+    fn a_disarmed_show_re_anchors_to_the_new_day() {
+        let s = state();
+        s.tod_from(700_000, 23 * 3_600_000, true);
+        assert_eq!(s.tod_from(700_001, TWO_AM, false), TWO_AM);
+        // And stays re-anchored once it arms again.
+        assert_eq!(s.tod_from(700_001, NINE_AM, true), NINE_AM);
+    }
+
+    #[test]
+    fn a_stale_show_day_is_abandoned_rather_than_run_away() {
+        let s = state();
+        s.tod_from(700_000, NINE_AM, true);
+        // Left armed for days: past 48 h the value would be meaningless, so
+        // the day re-anchors instead of climbing.
+        assert_eq!(s.tod_from(700_005, NINE_AM, true), NINE_AM);
+    }
+
+    #[test]
+    fn a_clock_moved_backwards_re_anchors() {
+        let s = state();
+        s.tod_from(700_000, NINE_AM, true);
+        assert_eq!(s.tod_from(699_999, NINE_AM, true), NINE_AM);
+    }
 }
 
 pub fn wall_ms() -> u64 {

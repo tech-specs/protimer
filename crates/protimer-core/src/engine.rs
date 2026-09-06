@@ -185,7 +185,13 @@ impl Engine {
         // close every prior run out of the effective set by marking this the
         // new baseline. History is untouched (the ledger is append-only) —
         // only the diff's starting point moves.
-        if self.current_segment().is_some_and(|s| s.anchor) {
+        // An anchor without a scheduled start is meaningless (every entry
+        // path enforces that), so require both here rather than trusting a
+        // hand-edited or externally produced project file.
+        if self
+            .current_segment()
+            .is_some_and(|s| s.anchor && s.scheduled_start.is_some())
+        {
             self.anchor_baseline = self.ledger.len();
         }
         if let Some(seg) = self.current_segment() {
@@ -615,15 +621,33 @@ impl Engine {
         )
     }
 
-    /// Milliseconds since local midnight for a wall clock in epoch ms.
-    /// Core never reads a clock; the app hands one in and this converts it.
-    fn tod_ms(wall_ms: u64) -> i64 {
-        (wall_ms % 86_400_000) as i64
+    /// Resolve all monotonic anchors into a plain-number wire snapshot.
+    /// `wall_ms` is the caller's wall clock (epoch ms), carried through as
+    /// `clock_ms` for display. Callers that do not supply a time of day get
+    /// the duration-chain diff — see [`Engine::snapshot_at`].
+    pub fn snapshot(&mut self, now: Instant, wall_ms: u64) -> StateSnapshot {
+        self.snapshot_at(now, wall_ms, None)
     }
 
-    /// Resolve all monotonic anchors into a plain-number wire snapshot.
-    /// `wall_ms` is the caller's wall clock (epoch ms) for time-of-day display.
-    pub fn snapshot(&mut self, now: Instant, wall_ms: u64) -> StateSnapshot {
+    /// As [`Engine::snapshot`], with the local wall-clock time of day that a
+    /// fixed schedule is measured against.
+    ///
+    /// `tod_ms` is milliseconds since midnight **on the show day**, not since
+    /// the most recent midnight: a show running past midnight keeps counting
+    /// (02:30 the next morning is 26:30 = 95_400_000 ms), which is exactly
+    /// how [`TimeOfDay`](crate::TimeOfDay) stores a past-midnight start, so
+    /// the two compare directly.
+    ///
+    /// Core never reads a clock and knows nothing about time zones, DST or
+    /// calendars — deriving this from epoch ms here would silently mean UTC.
+    /// The app owns the local calendar and hands the answer in; `None` keeps
+    /// the duration-chain diff.
+    pub fn snapshot_at(
+        &mut self,
+        now: Instant,
+        wall_ms: u64,
+        tod_ms: Option<i64>,
+    ) -> StateSnapshot {
         self.seq += 1;
         let seg = self.current_segment();
         let allotted = seg.map(|s| s.planned).unwrap_or_default();
@@ -652,7 +676,7 @@ impl Engine {
                 mode: self.trt.mode,
                 running: self.trt.is_running(),
             },
-            diff_ms: self.diff_ms_at(now, Some(Self::tod_ms(wall_ms))),
+            diff_ms: self.diff_ms_at(now, tod_ms),
             clock_ms: wall_ms,
             cue: CueView {
                 index: self.current_index,

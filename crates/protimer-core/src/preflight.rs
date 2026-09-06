@@ -222,16 +222,19 @@ fn schedule_check(project: &Project) -> Option<PreflightCheck> {
         if let Some(start) = seg.scheduled_start {
             if seg.anchor {
                 if let Some(from) = cursor {
-                    let gap_min = start.minutes().saturating_sub(from.minutes());
-                    let planned_min = planned_since.as_secs() / 60;
-                    if planned_min > gap_min as u64 {
+                    // Compared in SECONDS: durations can carry seconds (the
+                    // duration parser takes MM:SS), and truncating each to
+                    // whole minutes would quietly under-report the overrun.
+                    let gap = start.minutes().saturating_sub(from.minutes()) as u64 * 60;
+                    let planned = planned_since.as_secs();
+                    if planned > gap {
                         problems.push(format!(
                             "\"{}\" is anchored at {} but the segments before it plan {} from {} ({} over)",
                             seg.title,
                             start.format(),
-                            fmt_minutes(planned_min),
+                            fmt_span(planned),
                             from.format(),
-                            fmt_minutes(planned_min - gap_min as u64),
+                            fmt_span(planned - gap),
                         ));
                     }
                 }
@@ -253,8 +256,12 @@ fn schedule_check(project: &Project) -> Option<PreflightCheck> {
     })
 }
 
-fn fmt_minutes(total: u64) -> String {
-    match (total / 60, total % 60) {
+/// A span of seconds as an operator would say it: `3h20m`, `20m`, `45s`.
+/// Seconds show only below a minute, where they are the whole story.
+fn fmt_span(total_secs: u64) -> String {
+    let (h, m, s) = (total_secs / 3600, (total_secs % 3600) / 60, total_secs % 60);
+    match (h, m) {
+        (0, 0) => format!("{s}s"),
         (0, m) => format!("{m}m"),
         (h, 0) => format!("{h}h"),
         (h, m) => format!("{h}h{m:02}m"),
@@ -382,6 +389,22 @@ mod tests {
         let detail = c.detail.unwrap();
         assert!(detail.contains("Lunch"), "{detail}");
         assert!(!detail.contains("Awards"), "{detail}");
+    }
+
+    #[test]
+    fn seconds_in_the_plan_are_not_rounded_away() {
+        let mut p = base_project();
+        // 09:00 + 3h00m30s lands half a minute into a noon anchor. Counting
+        // in whole minutes would truncate that to exactly 3h and report the
+        // morning as fitting.
+        p.rundown.segments = vec![
+            at("Welcome", 30, "09:00"),
+            Segment::new("Keynote", Duration::from_secs(150 * 60 + 30)),
+            at("Lunch", 60, "12:00").anchored(),
+        ];
+        let c = by_id(&document_checks(&p, &[]), "schedule").clone();
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.detail.unwrap().contains("30s over"));
     }
 
     #[test]
