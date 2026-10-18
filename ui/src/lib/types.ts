@@ -31,6 +31,10 @@ export interface CueInfo {
   presenter: string;
   notes: string;
   planned_ms: number;
+  /// Scheduled start, ms since local midnight; null for duration-only rundowns.
+  scheduled_start_ms: number | null;
+  /// Hard anchor: starts at its scheduled time regardless of prior overruns.
+  anchor: boolean;
 }
 
 export interface CueView {
@@ -82,6 +86,10 @@ export interface Segment {
   planned: number; // ms
   notes: string;
   thresholds: Thresholds | null;
+  /// Wall-clock start as minutes since local midnight; null = follows the
+  /// previous segment (duration-only rundown).
+  scheduled_start: number | null;
+  anchor: boolean;
 }
 
 export interface Rundown {

@@ -36,7 +36,7 @@ cargo run -p protimer-app
 
 ## Running the checks CI runs
 
-All four commands must pass on every PR:
+All of these must pass on every PR — CI runs the same set:
 
 ```sh
 # Rust tests

@@ -78,11 +78,8 @@ pub fn dispatch(
 
 #[tauri::command]
 pub fn get_snapshot(state: State<AppState>) -> StateSnapshot {
-    state
-        .engine
-        .lock()
-        .unwrap()
-        .snapshot(Instant::now(), wall_ms())
+    let mut engine = crate::state::relock(&state.engine);
+    crate::runtime::snapshot_now(&state, &mut engine, Instant::now())
 }
 
 #[tauri::command]
@@ -495,7 +492,7 @@ pub fn accept_recovery(
             };
             engine.restore_runtime(runtime, downtime);
         }
-        engine.snapshot(now, wall_ms())
+        crate::runtime::snapshot_now(&state, &mut engine, now)
     };
     emit_snapshot(&app, snapshot);
     protimer_persist::clear_recovery(&state.autosave_dir);

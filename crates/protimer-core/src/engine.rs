@@ -2,7 +2,7 @@ use crate::command::Command;
 use crate::event::Event;
 use crate::ledger::{RunId, RunOutcome, SegmentRun};
 use crate::message::DisplayMessage;
-use crate::project::Project;
+use crate::project::{Project, SchedulePolicy};
 use crate::rundown::{Segment, Thresholds};
 use crate::snapshot::{
     CueInfo, CueView, MessageView, Phase, ShowMode, StateSnapshot, TimerView, TrtView,
@@ -65,6 +65,9 @@ pub struct Engine {
     last_phase: Phase,
     /// Session authority: Setup vs armed Show. Not part of the project doc.
     show_mode: ShowMode,
+    /// Ledger index from which runs count toward the schedule diff. Moves
+    /// forward when a hard anchor is entered; never rewrites history.
+    anchor_baseline: usize,
 }
 
 impl Engine {
@@ -88,6 +91,7 @@ impl Engine {
             seq: 0,
             last_phase: Phase::Idle,
             show_mode: ShowMode::Setup,
+            anchor_baseline: 0,
         }
     }
 
@@ -180,6 +184,20 @@ impl Engine {
         );
         self.current_index = index;
         self.timer.reset();
+        // A hard anchor starts at its scheduled time no matter what ran long
+        // before it, so on entry the show IS on schedule by definition:
+        // close every prior run out of the effective set by marking this the
+        // new baseline. History is untouched (the ledger is append-only) —
+        // only the diff's starting point moves.
+        // An anchor without a scheduled start is meaningless (every entry
+        // path enforces that), so require both here rather than trusting a
+        // hand-edited or externally produced project file.
+        if self
+            .current_segment()
+            .is_some_and(|s| s.anchor && s.scheduled_start.is_some())
+        {
+            self.anchor_baseline = self.ledger.len();
+        }
         if let Some(seg) = self.current_segment() {
             // A fresh occurrence: supersedes older runs of this segment by
             // being newer, without touching them.
@@ -620,8 +638,24 @@ impl Engine {
     }
 
     pub fn diff_ms(&self, now: Instant) -> i64 {
+        self.diff_ms_at(now, None)
+    }
+
+    /// Schedule diff. `tod_ms` is the wall clock as ms since local midnight;
+    /// when supplied AND the live segment carries a scheduled start AND the
+    /// show runs a fixed schedule, the diff is measured against the clock
+    /// (what "behind" means to a producer) instead of the duration chain.
+    /// Every other combination keeps the pre-existing behaviour exactly.
+    pub fn diff_ms_at(&self, now: Instant, tod_ms: Option<i64>) -> i64 {
+        if self.project.settings.schedule_policy == SchedulePolicy::FixedSchedule {
+            if let (Some(tod_ms), Some(seg)) = (tod_ms, self.current_segment()) {
+                if let Some(diff) = crate::ledger::clock_diff(seg, tod_ms) {
+                    return diff;
+                }
+            }
+        }
         crate::ledger::compute_diff(
-            &self.ledger,
+            &self.ledger[self.anchor_baseline.min(self.ledger.len())..],
             &self.project.rundown,
             self.current_segment().map(|_| self.timer.elapsed(now)),
             self.project.settings.schedule_policy,
@@ -630,8 +664,32 @@ impl Engine {
     }
 
     /// Resolve all monotonic anchors into a plain-number wire snapshot.
-    /// `wall_ms` is the caller's wall clock (epoch ms) for time-of-day display.
+    /// `wall_ms` is the caller's wall clock (epoch ms), carried through as
+    /// `clock_ms` for display. Callers that do not supply a time of day get
+    /// the duration-chain diff — see [`Engine::snapshot_at`].
     pub fn snapshot(&mut self, now: Instant, wall_ms: u64) -> StateSnapshot {
+        self.snapshot_at(now, wall_ms, None)
+    }
+
+    /// As [`Engine::snapshot`], with the local wall-clock time of day that a
+    /// fixed schedule is measured against.
+    ///
+    /// `tod_ms` is milliseconds since midnight **on the show day**, not since
+    /// the most recent midnight: a show running past midnight keeps counting
+    /// (02:30 the next morning is 26:30 = 95_400_000 ms), which is exactly
+    /// how [`TimeOfDay`](crate::TimeOfDay) stores a past-midnight start, so
+    /// the two compare directly.
+    ///
+    /// Core never reads a clock and knows nothing about time zones, DST or
+    /// calendars — deriving this from epoch ms here would silently mean UTC.
+    /// The app owns the local calendar and hands the answer in; `None` keeps
+    /// the duration-chain diff.
+    pub fn snapshot_at(
+        &mut self,
+        now: Instant,
+        wall_ms: u64,
+        tod_ms: Option<i64>,
+    ) -> StateSnapshot {
         self.seq += 1;
         let seg = self.current_segment();
         let allotted = seg.map(|s| s.planned).unwrap_or_default();
@@ -640,6 +698,8 @@ impl Engine {
             title: s.title.clone(),
             presenter: s.presenter.clone(),
             notes: s.notes.clone(),
+            scheduled_start_ms: s.scheduled_start.map(|t| t.as_ms()),
+            anchor: s.anchor,
             planned_ms: s.planned.as_millis() as u64,
         };
         StateSnapshot {
@@ -658,7 +718,7 @@ impl Engine {
                 mode: self.trt.mode,
                 running: self.trt.is_running(),
             },
-            diff_ms: self.diff_ms(now),
+            diff_ms: self.diff_ms_at(now, tod_ms),
             clock_ms: wall_ms,
             cue: CueView {
                 index: self.current_index,

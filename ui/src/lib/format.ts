@@ -61,3 +61,29 @@ export function parseDuration(raw: string): number | null {
   const mins = Number(s);
   return Number.isNaN(mins) ? null : mins * 60 * 1000;
 }
+
+/**
+ * Wall-clock time of day from minutes since local midnight. Mirrors Rust's
+ * `TimeOfDay::format`: values past 24h (a show running into the next day)
+ * wrap back onto a 24-hour clock, so 26:30 displays as 02:30.
+ */
+export function fmtTimeOfDay(minutes: number): string {
+  const h = Math.floor(minutes / 60) % 24;
+  const m = minutes % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/**
+ * Parse an operator-entered time of day into minutes since local midnight.
+ * Accepts "9:15", "09:15" and bare "0915"; returns null for anything else so
+ * a half-typed field never silently becomes a wrong schedule.
+ */
+export function parseTimeOfDay(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const m = /^(\d{1,2}):?([0-5]\d)$/.exec(s);
+  if (!m) return null;
+  const h = Number(m[1]);
+  if (h > 47) return null;
+  return h * 60 + Number(m[2]);
+}

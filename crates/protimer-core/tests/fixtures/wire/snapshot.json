@@ -24,14 +24,18 @@
       "title": "Keynote",
       "presenter": "Dr. Example",
       "notes": "",
-      "planned_ms": 1200000
+      "planned_ms": 1200000,
+      "scheduled_start_ms": null,
+      "anchor": false
     },
     "next": {
       "id": "00000000-0000-0000-0000-000000000001",
       "title": "Q&A",
       "presenter": "",
       "notes": "",
-      "planned_ms": 300000
+      "planned_ms": 300000,
+      "scheduled_start_ms": null,
+      "anchor": false
     }
   },
   "message": {
