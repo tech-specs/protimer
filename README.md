@@ -67,8 +67,10 @@ is a show tool, not an Electron app). See
 - **Keyboard-first operation** — Space start/pause, ←/→ cues, ± adjust,
   B blackout, F flash, M message, 1–9 presets, Ctrl/Cmd+S save
 - **WYSIWYG layout editor** — drag/resize/snap components on the 1920×1080
-  canvas with a live preview fed by the running show; duplicate a built-in
-  or start blank, style with theme tokens, save and assign to any output
+  canvas with a live **preview** fed by the running show; **Save draft**
+  never mutates stage outputs; **Publish** promotes the draft (bumps
+  `layout_rev`) and is blocked in Show Mode; duplicate a built-in or start
+  blank, style with theme tokens, then assign published layouts to outputs
 - **LAN remote + OSC** — off by default; when enabled, serves a
   self-contained browser remote (phone/tablet on the venue AP), a REST/WS
   API, and a Bitfocus-Companion-friendly OSC surface
@@ -82,10 +84,10 @@ is a show tool, not an Electron app). See
   `PROTIMER_LAN_PIN` auto-start the control server at launch;
   `PROTIMER_AUTO_OPEN=1` reopens configured outputs (kiosk mode)
 
-Roadmap: draft/preview/publish layouts, `.ptshow` input hardening,
-signing/notarization for installers, structured audit log + diagnostics,
-accessibility modes (dense / high-visibility / reduced-flash), per-output
-test patterns, rundown drag-reorder.
+Roadmap: `.ptshow` input hardening, signing/notarization for installers,
+structured audit log + diagnostics, accessibility modes (dense /
+high-visibility / reduced-flash), per-output test patterns, rundown
+drag-reorder.
 
 ## Repository layout
 

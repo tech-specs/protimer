@@ -607,6 +607,188 @@ fn show_mode_blocks_structural_and_unconfirmed_reset() {
 }
 
 #[test]
+fn layout_draft_save_does_not_mutate_live_or_bump_layout_rev() {
+    let (mut e, c) = engine();
+    let before = e.snapshot(c.now(), 0).layout_rev;
+
+    let mut layout = Layout::builtins()
+        .into_iter()
+        .find(|l| l.id == "builtin.stage")
+        .unwrap();
+    layout.id = "user.stage".into();
+    layout.name = "Stage draft".into();
+    layout.components.clear();
+
+    let ev = e.apply(
+        Command::UpsertLayout {
+            layout: layout.clone(),
+        },
+        c.now(),
+    );
+    assert!(ev.contains(&Event::LayoutDraftChanged));
+    assert_eq!(
+        e.snapshot(c.now(), 0).layout_rev,
+        before,
+        "draft save must not bump layout_rev"
+    );
+    assert!(
+        e.project().layouts.is_empty(),
+        "published list stays empty until publish"
+    );
+    assert_eq!(e.project().layout_drafts.len(), 1);
+    assert_eq!(e.project().layout_drafts[0].name, "Stage draft");
+    // Displays resolve published (+ builtins) only.
+    assert!(e
+        .project()
+        .all_layouts()
+        .iter()
+        .all(|l| l.id != "user.stage"));
+}
+
+#[test]
+fn publish_layout_promotes_draft_and_bumps_layout_rev() {
+    let (mut e, c) = engine();
+    let mut layout = Layout {
+        schema: 1,
+        id: "user.custom".into(),
+        name: "Custom".into(),
+        canvas: Default::default(),
+        components: vec![],
+        extra: Default::default(),
+    };
+    e.apply(
+        Command::UpsertLayout {
+            layout: layout.clone(),
+        },
+        c.now(),
+    );
+    let before = e.snapshot(c.now(), 0).layout_rev;
+
+    layout.name = "Custom v2".into();
+    e.apply(
+        Command::UpsertLayout {
+            layout: layout.clone(),
+        },
+        c.now(),
+    );
+
+    let ev = e.apply(
+        Command::PublishLayout {
+            id: "user.custom".into(),
+        },
+        c.now(),
+    );
+    assert!(ev.contains(&Event::LayoutsChanged));
+    assert_eq!(e.snapshot(c.now(), 0).layout_rev, before + 1);
+    assert!(e.project().layout_drafts.is_empty());
+    assert_eq!(e.project().layouts.len(), 1);
+    assert_eq!(e.project().layouts[0].name, "Custom v2");
+    assert!(e
+        .project()
+        .all_layouts()
+        .iter()
+        .any(|l| l.id == "user.custom" && l.name == "Custom v2"));
+}
+
+#[test]
+fn publish_layout_blocked_in_show_mode_draft_save_allowed() {
+    let (mut e, c) = engine();
+    let layout = Layout {
+        schema: 1,
+        id: "user.armed".into(),
+        name: "Armed".into(),
+        canvas: Default::default(),
+        components: vec![],
+        extra: Default::default(),
+    };
+    e.apply(
+        Command::UpsertLayout {
+            layout: layout.clone(),
+        },
+        c.now(),
+    );
+    e.apply(
+        Command::PublishLayout {
+            id: "user.armed".into(),
+        },
+        c.now(),
+    );
+    let published_rev = e.snapshot(c.now(), 0).layout_rev;
+
+    e.apply(
+        Command::SetShowMode {
+            mode: ShowMode::Show,
+        },
+        c.now(),
+    );
+
+    // Draft edits remain allowed while armed (prep next look offline).
+    let mut next = layout.clone();
+    next.name = "Armed next".into();
+    let ev = e.apply(Command::UpsertLayout { layout: next }, c.now());
+    assert!(
+        ev.iter()
+            .all(|e| !matches!(e, Event::CommandRejected { .. })),
+        "draft save must be allowed in Show Mode"
+    );
+    assert_eq!(e.snapshot(c.now(), 0).layout_rev, published_rev);
+    assert_eq!(e.project().layouts[0].name, "Armed");
+    assert_eq!(e.project().layout_drafts[0].name, "Armed next");
+
+    // Publishing while armed is rejected — live stage stays on published.
+    let ev = e.apply(
+        Command::PublishLayout {
+            id: "user.armed".into(),
+        },
+        c.now(),
+    );
+    assert!(matches!(&ev[0], Event::CommandRejected { .. }));
+    assert_eq!(e.snapshot(c.now(), 0).layout_rev, published_rev);
+    assert_eq!(e.project().layouts[0].name, "Armed");
+}
+
+#[test]
+fn discard_layout_draft_keeps_published() {
+    let (mut e, c) = engine();
+    let layout = Layout {
+        schema: 1,
+        id: "user.keep".into(),
+        name: "Keep".into(),
+        canvas: Default::default(),
+        components: vec![],
+        extra: Default::default(),
+    };
+    e.apply(
+        Command::UpsertLayout {
+            layout: layout.clone(),
+        },
+        c.now(),
+    );
+    e.apply(
+        Command::PublishLayout {
+            id: "user.keep".into(),
+        },
+        c.now(),
+    );
+    let mut dirty = layout.clone();
+    dirty.name = "Dirty".into();
+    e.apply(Command::UpsertLayout { layout: dirty }, c.now());
+    assert!(e.project().has_unpublished_draft("user.keep"));
+
+    let rev = e.snapshot(c.now(), 0).layout_rev;
+    let ev = e.apply(
+        Command::DiscardLayoutDraft {
+            id: "user.keep".into(),
+        },
+        c.now(),
+    );
+    assert!(ev.contains(&Event::LayoutDraftChanged));
+    assert!(!e.project().has_unpublished_draft("user.keep"));
+    assert_eq!(e.project().layouts[0].name, "Keep");
+    assert_eq!(e.snapshot(c.now(), 0).layout_rev, rev);
+}
+
+#[test]
 fn message_preset_resolves_from_settings() {
     let (mut e, c) = engine();
     // Default presets ship with the project; preset 1 = "PLEASE WRAP UP".

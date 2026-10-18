@@ -113,6 +113,8 @@ impl Engine {
 
     /// Destructive/structural commands blocked while Show Mode is armed.
     /// Live transport, messaging, and mode changes remain allowed.
+    /// Saving a layout *draft* is allowed (prep next look without touching
+    /// the stage); **publishing** / assigning / removing layouts is not.
     fn show_mode_reject_reason(cmd: &Command) -> Option<&'static str> {
         use Command::*;
         match cmd {
@@ -130,13 +132,15 @@ impl Engine {
             | SetDefaultThresholds { .. }
             | SetAutoStart { .. }
             | SetSchedulePolicy { .. }
-            | UpsertLayout { .. }
+            | PublishLayout { .. }
             | RemoveLayout { .. }
             | AssignLayout { .. }
             | SetOutputs { .. }
             | LoadProject { .. } => {
                 Some("structural change blocked while Show Mode is armed — exit Show Mode first")
             }
+            // Draft save / discard never mutates live outputs.
+            UpsertLayout { .. } | DiscardLayoutDraft { .. } => None,
             _ => None,
         }
     }
@@ -492,16 +496,54 @@ impl Engine {
                 }
             }
             UpsertLayout { layout } => {
-                if let Some(slot) = self.project.layouts.iter_mut().find(|l| l.id == layout.id) {
+                // Editor save → draft only. Live published layouts and
+                // layout_rev are untouched so stage outputs stay put.
+                if let Some(slot) = self
+                    .project
+                    .layout_drafts
+                    .iter_mut()
+                    .find(|l| l.id == layout.id)
+                {
                     *slot = layout;
                 } else {
-                    self.project.layouts.push(layout);
+                    self.project.layout_drafts.push(layout);
                 }
-                self.layout_rev += 1;
-                vec![Event::LayoutsChanged]
+                vec![Event::LayoutDraftChanged]
+            }
+            PublishLayout { id } => {
+                let draft = self
+                    .project
+                    .layout_drafts
+                    .iter()
+                    .find(|l| l.id == id)
+                    .cloned();
+                if let Some(layout) = draft {
+                    self.project.layout_drafts.retain(|l| l.id != id);
+                    if let Some(slot) = self.project.layouts.iter_mut().find(|l| l.id == layout.id)
+                    {
+                        *slot = layout;
+                    } else {
+                        self.project.layouts.push(layout);
+                    }
+                    self.layout_rev += 1;
+                    vec![Event::LayoutsChanged]
+                } else {
+                    // Already published with no pending draft — no-op.
+                    vec![]
+                }
+            }
+            DiscardLayoutDraft { id } => {
+                let before = self.project.layout_drafts.len();
+                self.project.layout_drafts.retain(|l| l.id != id);
+                if self.project.layout_drafts.len() == before {
+                    vec![]
+                } else {
+                    vec![Event::LayoutDraftChanged]
+                }
             }
             RemoveLayout { id } => {
                 self.project.layouts.retain(|l| l.id != id);
+                self.project.layout_drafts.retain(|l| l.id != id);
                 self.project
                     .outputs
                     .iter_mut()
