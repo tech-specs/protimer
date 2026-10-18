@@ -1,6 +1,11 @@
 <script lang="ts">
   import { dispatch, getRunLedger } from "../lib/ipc";
-  import { fmtDuration, parseDuration } from "../lib/format";
+  import {
+    fmtDuration,
+    fmtTimeOfDay,
+    parseDuration,
+    parseTimeOfDay,
+  } from "../lib/format";
   import type { Segment, SegmentRun, StateSnapshot } from "../lib/types";
   import { invoke } from "@tauri-apps/api/core";
 
@@ -22,6 +27,8 @@
   let editPresenter = $state("");
   let editDuration = $state("");
   let editNotes = $state("");
+  let editStart = $state("");
+  let editAnchor = $state(false);
 
   // Effective actual per segment: the LATEST closed run wins (append-only
   // ledger; live runs excluded — the ticking clock is authoritative).
@@ -81,16 +88,24 @@
       planned: 600000,
       notes: "",
       thresholds: null,
+      scheduled_start: null,
+      anchor: false,
     };
     editTitle = editing.title;
     editPresenter = editing.presenter;
     editDuration = seg ? fmtDuration(editing.planned) : "10:00";
     editNotes = editing.notes;
+    editStart =
+      editing.scheduled_start != null ? fmtTimeOfDay(editing.scheduled_start) : "";
+    editAnchor = editing.anchor;
   }
 
   function commitEdit() {
     if (!editing || !editTitle.trim()) return;
     const planned = parseDuration(editDuration) ?? editing.planned;
+    // An unparseable time clears the schedule rather than guessing at it;
+    // an anchor without a time is meaningless, so it can't survive either.
+    const scheduled_start = parseTimeOfDay(editStart);
     const isNew = !segments.some((s) => s.id === editing!.id);
     dispatch({
       type: "upsert_segment",
@@ -100,6 +115,8 @@
         presenter: editPresenter.trim(),
         planned,
         notes: editNotes.trim(),
+        scheduled_start,
+        anchor: scheduled_start != null && editAnchor,
       },
       at: isNew ? null : undefined,
     });
@@ -112,6 +129,50 @@
     if (to < 0 || to >= segments.length) return;
     dispatch({ type: "move_segment", id: seg.id, to });
   }
+
+  /**
+   * Projected start per segment, in minutes since local midnight.
+   *
+   * Everything from the live cue onward is projected forward from the wall
+   * clock: the live segment's remaining plan, then each following segment's
+   * full plan. A hard anchor resets the projection to its scheduled time —
+   * that is what "hard" means. Segments already past get no projection.
+   */
+  const projected = $derived.by(() => {
+    const out = new Map<string, number>();
+    const live = snapshot.cue.index;
+    if (live == null || segments.length === 0) return out;
+    // Carried in milliseconds and converted only when storing: accumulating
+    // rounded minutes drifts a full minute around boundaries (09:00:50 with
+    // 20s left would project the next start at 09:00, not 09:01).
+    const nowDate = new Date(snapshot.clock_ms);
+    let cursor =
+      nowDate.getHours() * 3600000 +
+      nowDate.getMinutes() * 60000 +
+      nowDate.getSeconds() * 1000 +
+      nowDate.getMilliseconds();
+    for (let i = live; i < segments.length; i++) {
+      const seg = segments[i];
+      if (seg.anchor && seg.scheduled_start != null) {
+        cursor = seg.scheduled_start * 60000;
+      }
+      out.set(seg.id, Math.floor(cursor / 60000));
+      const spent =
+        i === live ? Math.max(0, snapshot.timer.remaining_ms) : seg.planned;
+      cursor += spent;
+    }
+    return out;
+  });
+
+  /** Minutes late (positive) / early (negative), or null when not comparable. */
+  function drift(seg: Segment): number | null {
+    if (seg.scheduled_start == null) return null;
+    const p = projected.get(seg.id);
+    if (p == null) return null;
+    return p - seg.scheduled_start;
+  }
+
+  const hasSchedule = $derived(segments.some((s) => s.scheduled_start != null));
 
   const totalPlanned = $derived(segments.reduce((a, s) => a + s.planned, 0));
 </script>
@@ -131,6 +192,23 @@
         onkeydown={(e) => e.key === "Enter" && (selectedIndex = i)}
       >
         <span class="num mono">{i + 1}</span>
+        {#if hasSchedule}
+          <span class="mono sched">
+            {#if seg.scheduled_start != null}
+              <span class="sched-time" class:anchored={seg.anchor}>
+                {#if seg.anchor}⚓{/if}{fmtTimeOfDay(seg.scheduled_start)}
+              </span>
+              {#if drift(seg) !== null && Math.abs(drift(seg)!) >= 1}
+                {@const d = drift(seg)!}
+                <span class="proj" class:late={d > 0} class:early={d < 0}>
+                  →{fmtTimeOfDay(projected.get(seg.id)!)}
+                </span>
+              {/if}
+            {:else}
+              <span class="muted sched-none">—</span>
+            {/if}
+          </span>
+        {/if}
         <span class="titles">
           <span class="title">{seg.title}</span>
           {#if seg.presenter}<span class="muted presenter">{seg.presenter}</span>{/if}
@@ -168,6 +246,21 @@
       <input placeholder="Title" bind:value={editTitle} />
       <input placeholder="Presenter" bind:value={editPresenter} />
       <input placeholder="Duration (10:00, 45, 1h30m)" bind:value={editDuration} />
+      <div class="row start-row">
+        <input
+          class="start-input"
+          placeholder="Start 09:15 (optional)"
+          bind:value={editStart}
+        />
+        <label class="anchor-toggle" title="Starts at its scheduled time no matter what ran long before it">
+          <input
+            type="checkbox"
+            bind:checked={editAnchor}
+            disabled={parseTimeOfDay(editStart) == null}
+          />
+          ⚓ Hard anchor
+        </label>
+      </div>
       <input placeholder="Notes" bind:value={editNotes} />
       <div class="row">
         <button class="primary" onclick={commitEdit}>Apply</button>
@@ -235,6 +328,41 @@
   }
   .seg.current {
     background: #10314f;
+  }
+  .sched {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font-size: 11px;
+    flex-shrink: 0;
+    min-width: 52px;
+  }
+  .sched-time.anchored {
+    font-weight: 700;
+  }
+  .sched-none {
+    opacity: 0.4;
+  }
+  .proj.late {
+    color: var(--red);
+  }
+  .proj.early {
+    color: var(--green);
+  }
+  .start-row {
+    gap: 8px;
+    align-items: center;
+  }
+  .start-input {
+    flex: 1;
+    min-width: 0;
+  }
+  .anchor-toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    white-space: nowrap;
   }
   .num {
     color: var(--fg-muted);

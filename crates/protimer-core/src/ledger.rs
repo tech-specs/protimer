@@ -69,6 +69,14 @@ pub struct SegmentRun {
 ///
 /// Runs of segments no longer in the rundown are retained as history but
 /// contribute nothing: the plan changed, and diff measures the current plan.
+///
+/// ## Wall-clock rundowns
+///
+/// When the live segment carries a `scheduled_start` and the policy is
+/// `FixedSchedule`, the diff is measured against the CLOCK instead of the
+/// duration chain — see [`clock_diff`]. That is what "behind schedule"
+/// means to a producer in a ballroom: not "the durations so far exceeded
+/// their plan" but "it is 09:22 and the 09:15 item is still running".
 pub fn compute_diff(
     ledger: &[SegmentRun],
     rundown: &Rundown,
@@ -107,6 +115,24 @@ pub fn compute_diff(
             }
         })
         .sum()
+}
+
+/// Wall-clock schedule diff for the live segment, in ms: positive = behind.
+///
+/// `now_ms` is milliseconds since local midnight (the app supplies it; core
+/// never reads a clock). The live segment is behind by however long past its
+/// scheduled start it began plus how far it has run beyond that start —
+/// simply: `now − scheduled_start − elapsed_of_the_plan_so_far` is fragile,
+/// so we measure the honest thing instead: the live item was due to END at
+/// `scheduled_start + planned`, so once the clock passes that we are behind
+/// by the overshoot, and before it we are ahead by the remainder.
+///
+/// Returns `None` when the segment has no scheduled start, leaving the
+/// caller on the duration-chain path.
+pub fn clock_diff(segment: &crate::rundown::Segment, now_ms: i64) -> Option<i64> {
+    let start = segment.scheduled_start?.as_ms();
+    let due_end = start + segment.planned.as_millis() as i64;
+    Some(now_ms - due_end)
 }
 
 /// The effective (latest) closed run per segment — what the operator sees as

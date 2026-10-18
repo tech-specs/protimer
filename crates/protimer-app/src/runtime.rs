@@ -5,10 +5,20 @@
 //! flips or state actually changed, so quiet shows cost nothing.
 
 use crate::state::{wall_ms, AppState};
-use protimer_core::{Command, CommandSource, Event, StateSnapshot};
+use protimer_core::{Command, CommandSource, Engine, Event, ShowMode, StateSnapshot};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
+
+/// Snapshot the engine with the local wall clock attached.
+///
+/// Every app-side snapshot goes through here: a snapshot taken without the
+/// time of day silently falls back to the duration-chain diff, which for a
+/// fixed-schedule show is the wrong answer rather than a missing one.
+pub fn snapshot_now(state: &AppState, engine: &mut Engine, now: Instant) -> StateSnapshot {
+    let armed = engine.show_mode() == ShowMode::Show;
+    engine.snapshot_at(now, wall_ms(), Some(state.local_tod_ms(armed)))
+}
 
 /// Result of applying a command through the funnel — used for remote acks.
 #[derive(Debug, Clone)]
@@ -27,7 +37,7 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) ->
     let (events, snapshot) = {
         let mut engine = crate::state::relock(&state.engine);
         let events = engine.apply_with_wall(cmd, now, wall_ms());
-        (events, engine.snapshot(now, wall_ms()))
+        (events, snapshot_now(&state, &mut engine, now))
     };
     let rejected = events.iter().find_map(|e| match e {
         Event::CommandRejected { reason } => Some(reason.clone()),
@@ -196,7 +206,7 @@ pub fn spawn_tick_task(app: AppHandle) {
             let (events, snapshot, should_emit) = {
                 let mut engine = crate::state::relock(&state.engine);
                 let events = engine.tick(now);
-                let snapshot = engine.snapshot(now, wall_ms());
+                let snapshot = snapshot_now(&state, &mut engine, now);
                 let should_emit = {
                     let last = crate::state::relock(&state.last_emitted);
                     match last.as_ref() {

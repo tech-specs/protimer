@@ -56,7 +56,9 @@
         "presenter": "",
         "planned": 600000,
         "notes": "",
-        "thresholds": null
+        "thresholds": null,
+        "scheduled_start": null,
+        "anchor": false
       }
     ]
   },
