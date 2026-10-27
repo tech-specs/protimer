@@ -61,7 +61,7 @@ pub fn load_project(path: &Path) -> Result<ProjectBundle, PersistError> {
 
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
         if name == "project.json" {
             let mut s = String::new();
             entry.read_to_string(&mut s)?;
