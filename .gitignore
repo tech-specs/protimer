@@ -4,3 +4,12 @@ ui/dist/
 ui/dist-remote/
 *.log
 .DS_Store
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
