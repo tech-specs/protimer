@@ -5,6 +5,10 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    # Supply-chain cooldown (D-147 row 3): skip releases newer than N days.
+    # Version updates only; security updates are never delayed.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
     commit-message:
       prefix: "ci"
@@ -21,6 +25,13 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    # Supply-chain cooldown (D-147 row 3): skip releases newer than N days.
+    # Version updates only; security updates are never delayed.
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 7
+      semver-patch-days: 3
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(ui)"
@@ -42,6 +53,13 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    # Supply-chain cooldown (D-147 row 3): skip releases newer than N days.
+    # Version updates only; security updates are never delayed.
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 7
+      semver-patch-days: 3
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(rust)"
