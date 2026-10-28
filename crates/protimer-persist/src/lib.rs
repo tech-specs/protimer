@@ -5,6 +5,10 @@
 pub mod autosave;
 pub mod container;
 pub mod csv_io;
+pub mod diff;
+pub mod guard;
+pub mod ics_io;
+pub mod show_log;
 
 use std::collections::BTreeMap;
 
@@ -14,6 +18,9 @@ pub use autosave::{
 };
 pub use container::{load_project, save_project, ProjectBundle};
 pub use csv_io::{export_csv, import_csv, parse_duration_field};
+pub use diff::{diff_rundowns, DiffEntry};
+pub use ics_io::{import_ics, parse_ics};
+pub use show_log::{export_show_log, show_log_rows, ShowLogRow};
 
 /// Binary assets (logos) keyed by asset id (their container filename).
 pub type Assets = BTreeMap<String, Vec<u8>>;

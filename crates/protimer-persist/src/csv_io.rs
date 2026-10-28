@@ -15,6 +15,10 @@
 //! means nine minutes (MM:SS), so mixing the two would silently corrupt a
 //! rundown.
 
+use crate::guard::{
+    check_export_target, clamp_field, neutralize_cell, read_bounded, unneutralize_cell,
+    MAX_SEGMENTS,
+};
 use crate::PersistError;
 use protimer_core::{Rundown, Segment, TimeOfDay};
 use std::path::Path;
@@ -143,7 +147,7 @@ fn parse_bool_field(raw: &str) -> bool {
 }
 
 pub fn import_csv(path: &Path) -> Result<Rundown, PersistError> {
-    let raw = std::fs::read(path)?;
+    let raw = read_bounded(path)?;
     // Strip a UTF-8 BOM (Excel loves to add one).
     let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw).to_vec();
     let mut reader = csv::ReaderBuilder::new()
@@ -156,7 +160,10 @@ pub fn import_csv(path: &Path) -> Result<Rundown, PersistError> {
     let mut cols = Columns::positional();
     for record in reader.records() {
         let record = record?;
-        let fields: Vec<String> = record.iter().map(|f| f.to_string()).collect();
+        let fields: Vec<String> = record
+            .iter()
+            .map(|f| clamp_field(unneutralize_cell(f.trim())))
+            .collect();
         if first {
             first = false;
             if let Some(mapped) = Columns::from_header(&fields) {
@@ -183,21 +190,27 @@ pub fn import_csv(path: &Path) -> Result<Rundown, PersistError> {
         seg.scheduled_start = TimeOfDay::parse(cell(cols.start));
         seg.anchor = seg.scheduled_start.is_some() && parse_bool_field(cell(cols.anchor));
         segments.push(seg);
+        if segments.len() > MAX_SEGMENTS {
+            return Err(PersistError::Invalid(format!(
+                "rundown has more than {MAX_SEGMENTS} segments"
+            )));
+        }
     }
     Ok(Rundown { segments })
 }
 
 pub fn export_csv(path: &Path, rundown: &Rundown) -> Result<(), PersistError> {
+    check_export_target(path)?;
     let mut writer = csv::Writer::from_path(path)?;
     // start/anchor are appended AFTER the original four, so a consumer
     // reading only the historical columns is unaffected.
     writer.write_record(["title", "presenter", "duration", "notes", "start", "anchor"])?;
     for seg in &rundown.segments {
         writer.write_record([
-            seg.title.as_str(),
-            seg.presenter.as_str(),
+            neutralize_cell(&seg.title).as_str(),
+            &neutralize_cell(&seg.presenter),
             &format_duration(seg.planned),
-            seg.notes.as_str(),
+            &neutralize_cell(&seg.notes),
             &seg.scheduled_start.map(|t| t.format()).unwrap_or_default(),
             if seg.anchor { "yes" } else { "" },
         ])?;
