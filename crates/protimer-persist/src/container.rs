@@ -51,9 +51,43 @@ pub fn save_project(path: &Path, bundle: &ProjectBundle) -> Result<(), PersistEr
     Ok(())
 }
 
+/// Caps applied when opening a `.ptshow`, so a hostile or corrupt file (zip
+/// bomb, millions of entries) fails cleanly instead of exhausting memory.
+#[derive(Debug, Clone, Copy)]
+pub struct LoadLimits {
+    /// Maximum number of entries in the archive.
+    pub max_entries: usize,
+    /// Maximum total bytes decompressed across all entries that are read.
+    pub max_total_uncompressed: u64,
+}
+
+impl Default for LoadLimits {
+    fn default() -> Self {
+        Self {
+            max_entries: 10_000,
+            max_total_uncompressed: 1024 * 1024 * 1024, // 1 GiB
+        }
+    }
+}
+
 pub fn load_project(path: &Path) -> Result<ProjectBundle, PersistError> {
+    load_project_with_limits(path, LoadLimits::default())
+}
+
+pub fn load_project_with_limits(
+    path: &Path,
+    limits: LoadLimits,
+) -> Result<ProjectBundle, PersistError> {
     let file = File::open(path)?;
     let mut zip = zip::ZipArchive::new(file)?;
+    if zip.len() > limits.max_entries {
+        return Err(PersistError::Invalid(format!(
+            "project has {} entries (limit {})",
+            zip.len(),
+            limits.max_entries
+        )));
+    }
+    let mut remaining = limits.max_total_uncompressed;
 
     let mut project: Option<Project> = None;
     let mut layouts: Vec<Layout> = Vec::new();
@@ -61,19 +95,16 @@ pub fn load_project(path: &Path) -> Result<ProjectBundle, PersistError> {
 
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
         if name == "project.json" {
-            let mut s = String::new();
-            entry.read_to_string(&mut s)?;
+            let s = read_text(&mut entry, &mut remaining)?;
             project = Some(serde_json::from_str(&s)?);
         } else if name.starts_with("layouts/") && name.ends_with(".json") {
-            let mut s = String::new();
-            entry.read_to_string(&mut s)?;
+            let s = read_text(&mut entry, &mut remaining)?;
             layouts.push(serde_json::from_str(&s)?);
         } else if let Some(id) = name.strip_prefix("assets/") {
             if !id.is_empty() && !id.contains('/') {
-                let mut bytes = Vec::new();
-                entry.read_to_end(&mut bytes)?;
+                let bytes = read_capped(&mut entry, &mut remaining)?;
                 assets.insert(id.to_string(), bytes);
             }
         }
@@ -83,6 +114,26 @@ pub fn load_project(path: &Path) -> Result<ProjectBundle, PersistError> {
         project.ok_or_else(|| PersistError::Invalid("missing project.json".into()))?;
     project.layouts = layouts;
     Ok(ProjectBundle { project, assets })
+}
+
+/// Read an entry, counting actual decompressed bytes (not the header's
+/// claimed size) against the shared budget.
+fn read_capped(entry: &mut impl Read, remaining: &mut u64) -> Result<Vec<u8>, PersistError> {
+    let mut bytes = Vec::new();
+    let n = entry.take(*remaining + 1).read_to_end(&mut bytes)? as u64;
+    if n > *remaining {
+        return Err(PersistError::Invalid(
+            "project exceeds the uncompressed size limit".into(),
+        ));
+    }
+    *remaining -= n;
+    Ok(bytes)
+}
+
+fn read_text(entry: &mut impl Read, remaining: &mut u64) -> Result<String, PersistError> {
+    let bytes = read_capped(entry, remaining)?;
+    String::from_utf8(bytes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e).into())
 }
 
 /// Zip entry names come from user-controlled ids; keep them flat and safe.
@@ -153,5 +204,59 @@ mod tests {
         zip.finish().unwrap();
         let err = load_project(&path).unwrap_err();
         assert!(err.to_string().contains("project.json"));
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, Vec<u8>)]) {
+        let file = File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn rejects_archive_over_uncompressed_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bomb.ptshow");
+        // 4 MiB of zeros deflates to a few KiB: a small zip bomb.
+        let manifest = serde_json::to_vec(&Project::default()).unwrap();
+        write_zip(
+            &path,
+            &[
+                ("project.json", manifest),
+                ("assets/big.bin", vec![0u8; 4 << 20]),
+            ],
+        );
+        let limits = LoadLimits {
+            max_entries: 100,
+            max_total_uncompressed: 1 << 20,
+        };
+        let err = load_project_with_limits(&path, limits).unwrap_err();
+        assert!(err.to_string().contains("size limit"), "{err}");
+        // Default limits accept it.
+        assert!(load_project(&path).is_ok());
+    }
+
+    #[test]
+    fn rejects_archive_over_entry_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("many.ptshow");
+        let manifest = serde_json::to_vec(&Project::default()).unwrap();
+        let mut entries = vec![("project.json", manifest)];
+        let names: Vec<String> = (0..20).map(|i| format!("assets/a{i}")).collect();
+        for n in &names {
+            entries.push((n.as_str(), vec![1]));
+        }
+        write_zip(&path, &entries);
+        let limits = LoadLimits {
+            max_entries: 10,
+            max_total_uncompressed: 1 << 20,
+        };
+        let err = load_project_with_limits(&path, limits).unwrap_err();
+        assert!(err.to_string().contains("entries"), "{err}");
     }
 }
