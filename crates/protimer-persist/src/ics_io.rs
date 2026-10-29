@@ -95,9 +95,41 @@ fn parse_dt(v: &str) -> Option<(TimeOfDay, i64)> {
     if h > 23 || m > 59 || s > 60 {
         return None;
     }
-    let day = digits(date)?;
+    let year = digits(&date[0..4])?;
+    let month = digits(&date[4..6])?;
+    let dom = digits(&date[6..8])?;
+    if !(1..=12).contains(&month) || dom < 1 || dom > days_in_month(year, month) {
+        return None;
+    }
+    let day = days_from_civil(year, month, dom);
     let tod = TimeOfDay::from_minutes((h * 60 + m) as u32);
     Some((tod, day * 86_400 + h * 3600 + m * 60 + s))
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        2 if is_leap(y) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+/// `days_from_civil`), so consecutive calendar days always differ by one,
+/// including across month and year boundaries.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 /// RFC 5545 `DURATION` (`PT1H30M`, `P1DT2H`, `PT45S`). Weeks and negative
@@ -135,6 +167,8 @@ fn parse_ics_duration(v: &str) -> Option<Duration> {
 
 /// Parse iCalendar text into a rundown, ordered by start time.
 pub fn parse_ics(text: &str) -> Result<Rundown, PersistError> {
+    // Outlook and other Windows exporters write a UTF-8 BOM, as for CSV.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let lines = unfold(text)?;
     let mut stack: Vec<String> = Vec::new();
     let mut events: Vec<Ev> = Vec::new();
@@ -324,5 +358,54 @@ END:VEVENT\nEND:VCALENDAR\n";
         assert_eq!(parse_ics_duration("-PT5M"), None);
         assert_eq!(parse_ics_duration("P2W"), None);
         assert_eq!(parse_ics_duration("PT5"), None);
+    }
+
+    // Bugbot (PR #42): DTEND across a month or year boundary.
+    fn one_event(start: &str, end: &str) -> String {
+        format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Late show\r\nDTSTART:{start}\r\nDTEND:{end}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    }
+
+    #[test]
+    fn bugbot_duration_across_month_and_year_boundaries() {
+        for (start, end, secs) in [
+            ("20261031T230000", "20261101T010000", 7200),
+            ("20261231T230000", "20270101T003000", 5400),
+            ("20280228T233000", "20280229T000000", 1800),
+            ("20270228T233000", "20270301T000000", 1800),
+        ] {
+            let r = parse_ics(&one_event(start, end)).unwrap();
+            assert_eq!(
+                r.segments[0].planned,
+                Duration::from_secs(secs),
+                "{start}..{end}"
+            );
+        }
+    }
+
+    #[test]
+    fn bugbot_rejects_impossible_dates() {
+        assert!(parse_dt("20261301T100000").is_none());
+        assert!(parse_dt("20270229T100000").is_none());
+        assert!(parse_dt("20261100T100000").is_none());
+    }
+
+    // Bugbot (PR #42): a UTF-8 BOM before BEGIN:VCALENDAR.
+    #[test]
+    fn bugbot_import_accepts_utf8_bom() {
+        let text = format!(
+            "\u{feff}{}",
+            one_event("20261028T100000", "20261028T103000")
+        );
+        let r = parse_ics(&text).unwrap();
+        assert_eq!(r.segments.len(), 1);
+        let dir = std::env::temp_dir().join(format!("protimer-bom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bom.ics");
+        std::fs::write(&path, text.as_bytes()).unwrap();
+        let imported = import_ics(&path);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(imported.unwrap().segments.len(), 1);
     }
 }
