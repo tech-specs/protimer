@@ -69,8 +69,6 @@ jobs:
             libayatana-appindicator3-dev librsvg2-dev
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
       - name: Add macOS universal targets
         if: matrix.name == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin

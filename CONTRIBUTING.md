@@ -7,7 +7,7 @@ you need to build, run, and test the project locally.
 
 | Tool | Version |
 |---|---|
-| Rust | stable (latest) |
+| Rust | see [rust-toolchain.toml](rust-toolchain.toml) |
 | Node.js | 20 or newer |
 | npm | bundled with Node 20 |
 
