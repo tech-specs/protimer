@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.protimer.app</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>ProTimer</name>
+  <summary>Professional speaker timer for live events</summary>
+  <developer id="io.github.tech_specs">
+    <name>Switchgrass Technology</name>
+  </developer>
+  <description>
+    <p>Rundown-driven speaker timer for professional event production: count-down and count-up with color thresholds, TRT and schedule diff, operator messaging, and multi-monitor confidence displays.</p>
+    <p>Fully offline. Optional closed-LAN remote control and OSC, friendly to Bitfocus Companion.</p>
+  </description>
+  <launchable type="desktop-id">com.protimer.app.desktop</launchable>
+  <url type="homepage">https://github.com/tech-specs/protimer</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-11-09"/>
+  </releases>
+</component>

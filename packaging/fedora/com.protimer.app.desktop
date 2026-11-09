@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ProTimer
+GenericName=Speaker Timer
+Comment=Professional speaker timer for live events
+Exec=protimer
+Icon=com.protimer.app
+Terminal=false
+Categories=AudioVideo;Utility;
+Keywords=timer;countdown;stage;event;rundown;
+StartupWMClass=protimer-app

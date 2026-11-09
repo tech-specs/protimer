@@ -1,0 +1,49 @@
+# Flatpak manifest for ProTimer (local builds only; not submitted anywhere).
+# Builds from source on the GNOME runtime (webkit2gtk-4.1 is in it).
+# LOCAL ONLY: the build reaches the network for crates and npm packages.
+# Flathub forbids that; it needs generated cargo-sources.json and
+# node-sources.json (flatpak-builder-tools) first.
+id: com.protimer.app
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+command: protimer
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Closed-LAN remote control and OSC listeners.
+  - --share=network
+  # Rundown and asset files picked via the GTK dialog (rfd does not use portals).
+  - --filesystem=xdg-documents
+modules:
+  - name: protimer
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin
+      env:
+        CARGO_HOME: /run/build/protimer/cargo
+      build-args:
+        - --share=network
+    sources:
+      - type: archive
+        path: protimer-0.1.0-92d2c9f.tar.gz
+        sha256: b284adacec3690eff78d3f8060b2f60ff73e43432a50fc4cb20c79c3d17bc5ab
+      - type: file
+        path: com.protimer.app.desktop
+      - type: file
+        path: com.protimer.app.metainfo.xml
+    build-commands:
+      - cd ui && npm ci --no-audit --no-fund && npm run build
+      - cargo build --release --locked -p protimer-app --features tauri/custom-protocol
+      - install -Dm755 target/release/protimer-app /app/bin/protimer
+      - install -Dm644 com.protimer.app.desktop /app/share/applications/com.protimer.app.desktop
+      - install -Dm644 com.protimer.app.metainfo.xml /app/share/metainfo/com.protimer.app.metainfo.xml
+      - install -Dm644 crates/protimer-app/icons/128x128.png /app/share/icons/hicolor/128x128/apps/com.protimer.app.png
+      - install -Dm644 crates/protimer-app/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/com.protimer.app.png
+      - install -Dm644 crates/protimer-app/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.protimer.app.png
+      - install -Dm644 -t /app/share/licenses/com.protimer.app LICENSE
