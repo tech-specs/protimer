@@ -31,6 +31,10 @@ updates:
       ui-minor-patch:
         applies-to: version-updates
         update-types: ["minor", "patch"]
+    ignore:
+      # TypeScript 7 (native compiler) is not supported by svelte-check yet.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   # Rust workspace (Cargo.lock at the root covers all crates/).
   - package-ecosystem: "cargo"
