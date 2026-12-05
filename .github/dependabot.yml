@@ -1,11 +1,15 @@
 version: 2
+# Version-update PRs are owned by Renovate (see renovate.json and
+# .github/workflows/renovate.yml). open-pull-requests-limit: 0 turns off Dependabot
+# version updates for every ecosystem below. Dependabot security alerts and security
+# updates are unaffected: they use their own limit and repository setting.
 updates:
   # Pinned action SHAs: one grouped PR a month.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "ci"
     groups:
@@ -21,7 +25,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "deps(ui)"
     groups:
@@ -42,7 +46,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "deps(rust)"
     groups:

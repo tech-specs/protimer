@@ -1,0 +1,65 @@
+# Self-hosted Renovate. Owns dependency update PRs; Dependabot stays on for security alerts only.
+#
+# Needs a repository secret named RENOVATE_TOKEN (fine-grained PAT or app token).
+# PRs created with the default GITHUB_TOKEN do not trigger CI, so the default token is not used.
+# Without the secret this workflow skips with a notice and finishes green.
+name: renovate
+
+on:
+  schedule:
+    # Monday 08:17 UTC = 02:17 CST / 03:17 CDT, inside the "before 6am on monday" window in America/Chicago.
+    - cron: "17 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: log what Renovate would do, create no branches or PRs"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    name: renovate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check for RENOVATE_TOKEN
+        id: token
+        env:
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        run: |
+          if [ -n "$RENOVATE_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Renovate skipped::Repository secret RENOVATE_TOKEN is not set, so Renovate was skipped. Add it to enable dependency update PRs."
+          fi
+
+      - name: Renovate (dry run)
+        if: steps.token.outputs.present == 'true' && inputs.dry_run == true
+        uses: renovatebot/github-action@6ade2f452bcca36cb9f578a9ca21cb1f16894fa5 # v48.0.1
+        with:
+          token: ${{ secrets.RENOVATE_TOKEN }}
+        env:
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: "required"
+          RENOVATE_DRY_RUN: "full"
+          LOG_LEVEL: "debug"
+
+      - name: Renovate
+        if: steps.token.outputs.present == 'true' && inputs.dry_run != true
+        uses: renovatebot/github-action@6ade2f452bcca36cb9f578a9ca21cb1f16894fa5 # v48.0.1
+        with:
+          token: ${{ secrets.RENOVATE_TOKEN }}
+        env:
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: "required"
+          LOG_LEVEL: "info"
