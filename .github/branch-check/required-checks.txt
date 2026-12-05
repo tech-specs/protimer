@@ -1,0 +1,3 @@
+# Check-name globs that must be green on a PR head before merge-gated
+# merges it and that main-guard expects after a merge (D-306).
+ci-gate
