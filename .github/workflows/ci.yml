@@ -215,7 +215,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BC_DIR: .github/branch-check
-      BC_SHA256: 8fbf844db8e59895863a915d67c6651ff9932e6f681598f8fef3355c7d8de04e
+      BC_SHA256: 60bafe855d437eef2f9ac1b0de8cbee7d7fa56f99e5dcd275813e40c61aea05a
       BC_REF: ${{ github.event.pull_request.head.sha || github.sha }}
       NEEDS_JSON: ${{ toJSON(needs) }}
     steps:

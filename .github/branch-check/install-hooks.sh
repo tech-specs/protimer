@@ -4,6 +4,9 @@
 # current repository). --bot also marks the clone as a bot clone with
 # "git config --local techspecs.botclone true". --force replaces a
 # different existing pre-push hook after saving it as pre-push.bak.
+# An existing backup is never overwritten: if pre-push.bak already
+# exists, the new copy goes to the first free pre-push.bak.1, .bak.2, ...
+# so the oldest saved hook is kept (D-322).
 set -euo pipefail
 
 bot=0
@@ -33,7 +36,18 @@ if [[ -e "$dest" ]] && ! cmp -s "$src" "$dest"; then
     echo "install-hooks: a different $dest exists; rerun with --force to replace it (a .bak copy is kept)" >&2
     exit 1
   fi
-  cp -p "$dest" "$dest.bak"
+  bak="$dest.bak"
+  n=1
+  while [[ -e "$bak" || -L "$bak" ]]; do
+    bak="$dest.bak.$n"
+    n=$((n + 1))
+  done
+  # noclobber: never overwrite a backup, even if one appears meanwhile.
+  if ! (set -o noclobber; cp -p "$dest" "$bak"); then
+    echo "install-hooks: could not save a backup of $dest; nothing replaced" >&2
+    exit 2
+  fi
+  echo "install-hooks: saved the previous hook as $bak"
 fi
 cp "$src" "$dest"
 chmod +x "$dest"

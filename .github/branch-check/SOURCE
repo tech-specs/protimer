@@ -1,7 +1,7 @@
 Vendored copy of the tech-specs branch-check module (D-305, D-306).
 source_repo: tech-specs/agent-workflow-kit
 source_path: branch-check/
-source_commit: ebf586ff09530f1932fc19f410461e95f355e5a1
+source_commit: 9f20594734c3180baef4edf11ca8fd92ae1f71c9
 Do not edit here. Change the source, re-vendor, and update BC_SHA256
 in every workflow that pins it. Each push needs the owner's yes on
 its exact SHA (D-220).

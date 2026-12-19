@@ -9,15 +9,16 @@
 #          [--ancestor-method api|git] [--bypass warn|fail]
 #            (a) the current tip of BRANCH is an ancestor of the PR head
 #            (b) for every GLOB, the latest check run of each matching name
-#                on the exact head SHA is completed/success; a GLOB that
-#                matches nothing fails closed
+#                within each check suite on the exact head SHA is
+#                completed/success, for every suite; a GLOB that matches
+#                nothing fails closed (see require_checks)
 #            (c) the tip of BRANCH came from a merged PR into BRANCH;
 #                otherwise a direct-push bypass is flagged
 #   push   --repo OWNER/REPO --sha SHA [--base BRANCH] [--gate GLOB ...]
 #          [--require-file FILE]
 #            main-guard: SHA must be the merge commit of a merged PR into
-#            BRANCH whose head SHA has a latest successful check run for
-#            every gate (default gate: ci-gate)
+#            BRANCH whose head SHA passes require_checks for every gate
+#            (default gate: ci-gate)
 #   FILE lists one check-name glob per line; blank lines and # are ignored.
 #   Globs are bash patterns (*, ?, [..]).
 #   needs  --json '<toJSON(needs)>'
@@ -60,6 +61,23 @@ finish() {
   exit 0
 }
 
+# urlencode STRING: percent-encode STRING for one URL path segment, so a
+# branch name with slashes (release/1.0, cursor/foo) stays one segment in
+# the branches API lookup. Unreserved characters (A-Z a-z 0-9 - . _ ~)
+# pass through; every other byte becomes %XX.
+urlencode() {
+  local s="${1}" out="" i c
+  local LC_ALL=C
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "${c}" in
+      [A-Za-z0-9.~_-]) out+="${c}" ;;
+      *) printf -v c '%%%02X' "'${c}"; out+="${c}" ;;
+    esac
+  done
+  printf '%s' "${out}"
+}
+
 # api PATH [JQ]: GET PATH, print the (optionally jq-filtered) body.
 # Any non-zero gh exit is reported by the caller as fail-closed.
 api() {
@@ -100,58 +118,86 @@ need_value() {
   fi
 }
 
-# check_runs_tsv SHA: id<TAB>name<TAB>status<TAB>conclusion<TAB>head_sha
+# check_runs_tsv SHA: every check run on SHA (filter=all, so superseded
+# runs are listed too), one per line:
+#   id<TAB>check_suite_id<TAB>name<TAB>status<TAB>conclusion<TAB>head_sha
+# The default filter=latest keeps only the newest run of each name, which
+# would already drop an older failed run before this script sees it.
 check_runs_tsv() {
-  api_paginated "repos/${REPO}/commits/$1/check-runs?per_page=100" \
-    '.check_runs[] | [(.id|tostring), .name, .status, (.conclusion // "none"), .head_sha] | @tsv'
+  api_paginated "repos/${REPO}/commits/${1}/check-runs?per_page=100&filter=all" \
+    '.check_runs[] | [(.id|tostring), ((.check_suite.id // 0)|tostring), .name, .status, (.conclusion // "none"), .head_sha] | @tsv'
 }
 
 # require_checks SHA: evaluates REQUIRE[] against the check runs on SHA.
+#
+# Security rule (D-322): a check run counts only against the runs of the
+# same name in the same check suite, and every suite that ran that name
+# must pass.
+#   * Within one check suite and name, the highest check run id wins. A
+#     re-run of a workflow ("re-run jobs") stays in the same check suite,
+#     so a legitimate re-run replaces the earlier attempt of that suite.
+#   * Across check suites, nothing is replaced. Each suite's latest run of
+#     the name is evaluated, and the name passes only if every one of them
+#     is completed/success. A later passing run from another event (push,
+#     workflow_dispatch), from another workflow, or from another app that
+#     reuses the name is a different check suite, so it cannot shadow a
+#     failed, cancelled or pending PR run.
+#   * Commit statuses are not read; only check runs are.
+#   * Cost: a new workflow run (not a re-run) of the same workflow on the
+#     same SHA gets a new check suite. If an older suite's run of a
+#     required name failed, the gate stays red until a new commit; a
+#     success in the newer suite does not clear it (fail closed).
+# Uses no associative arrays or mapfile, so it runs on bash 3.2 (macOS).
 require_checks() {
-  local sha="$1" runs pat name line id st con hs matched
-  runs="$(check_runs_tsv "$sha")" || die_closed "check-runs query failed for ${sha}"
+  local sha="${1}" runs pat name line id st con hs suite matched rows verdict
+  runs="$(check_runs_tsv "${sha}")" || die_closed "check-runs query failed for ${sha}"
   if [[ "${#REQUIRE[@]}" -eq 0 ]]; then
     die_closed "no --require pattern given"
   fi
   for pat in "${REQUIRE[@]}"; do
     matched=0
-    # Latest run per distinct name: highest check run id wins.
-    declare -A best_id=() best_line=()
-    while IFS=$'\t' read -r id name st con hs; do
+    # Candidates matching this glob, on this exact SHA, not excluded:
+    # suite<TAB>name<TAB>id<TAB>status<TAB>conclusion
+    rows=""
+    while IFS=$'\t' read -r id suite name st con hs; do
       [[ -z "${id:-}" ]] && continue
-      [[ "$hs" != "$sha" ]] && continue
+      [[ "${hs}" != "${sha}" ]] && continue
       local skip=0 ex
       for ex in "${EXCLUDE[@]+"${EXCLUDE[@]}"}"; do
-        [[ "$name" == "$ex" ]] && skip=1
+        [[ "${name}" == "${ex}" ]] && skip=1
       done
-      [[ "$skip" -eq 1 ]] && continue
+      [[ "${skip}" -eq 1 ]] && continue
       # shellcheck disable=SC2053
-      if [[ "$name" == $pat ]]; then
+      if [[ "${name}" == ${pat} ]]; then
         matched=1
-        if [[ -z "${best_id[$name]:-}" || "$id" -gt "${best_id[$name]}" ]]; then
-          best_id[$name]="$id"
-          best_line[$name]="${st}"$'\t'"${con}"
-        fi
+        rows+="${suite}"$'\t'"${name}"$'\t'"${id}"$'\t'"${st}"$'\t'"${con}"$'\n'
       fi
-    done <<<"$runs"
-    if [[ "$matched" -eq 0 ]]; then
+    done <<<"${runs}"
+    if [[ "${matched}" -eq 0 ]]; then
       fail "required-check '${pat}': no check run on ${sha} (missing check fails closed)"
-      unset best_id best_line
       continue
     fi
-    local n names=()
-    mapfile -t names < <(printf '%s\n' "${!best_id[@]}" | LC_ALL=C sort)
-    for n in "${names[@]}"; do
-      line="${best_line[$n]}"
-      st="${line%%$'\t'*}"
-      con="${line#*$'\t'}"
-      if [[ "$st" == "completed" && "$con" == "success" ]]; then
-        pass "required-check '${n}' completed/success on ${sha}"
+    # Keep only the highest id per (suite, name). Sorted by suite, name and
+    # id, the highest id is the last line of each (suite, name) group; a
+    # group boundary (suite or name changes) or the last line ends a group.
+    # The id is zero-padded to 20 digits so the plain sort orders ids
+    # numerically.
+    verdict="$(printf '%s' "${rows}" | awk -F '\t' 'BEGIN { OFS = "\t" }
+      { printf "%s\t%s\t%020d\t%s\t%s\n", $1, $2, $3, $4, $5 }' \
+      | LC_ALL=C sort -t $'\t' -k1,1n -k2,2 -k3,3 \
+      | awk -F '\t' 'BEGIN { OFS = "\t" }
+      NR > 1 && (suite != $1 || name != $2) { print suite, name, id + 0, st, con }
+      { suite = $1; name = $2; id = $3; st = $4; con = $5 }
+      END { if (NR > 0) print suite, name, id + 0, st, con }')" \
+      || die_closed "could not evaluate check runs for '${pat}' on ${sha}"
+    while IFS=$'\t' read -r suite name id st con; do
+      [[ -z "${name:-}" ]] && continue
+      if [[ "${st}" == "completed" && "${con}" == "success" ]]; then
+        pass "required-check '${name}' completed/success on ${sha} (suite ${suite}, run ${id})"
       else
-        fail "required-check '${n}' is ${st}/${con} on ${sha}"
+        fail "required-check '${name}' is ${st}/${con} on ${sha} (suite ${suite}, run ${id})"
       fi
-    done
-    unset best_id best_line
+    done <<<"${verdict}"
   done
 }
 
@@ -206,7 +252,7 @@ cmd_pr() {
   # (a) up to date: current base tip must be an ancestor of the head.
   local tip status
   if [[ "$method" == api ]]; then
-    tip="$(api "repos/${REPO}/branches/${BASE}" '.commit.sha')" || die_closed "cannot read branch ${BASE}"
+    tip="$(api "repos/${REPO}/branches/$(urlencode "${BASE}")" '.commit.sha')" || die_closed "cannot read branch ${BASE}"
     is_sha "${tip:-}" || die_closed "branch ${BASE} has no readable tip"
     status="$(api "repos/${REPO}/compare/${tip}...${head}" '.status')" || die_closed "compare ${tip}...${head} failed"
     case "$status" in
@@ -233,7 +279,7 @@ cmd_pr() {
   # (c) direct-push bypass on the base branch tip.
   local tip_api merged
   if [[ "$method" == api ]]; then tip_api="$tip"; else
-    tip_api="$(api "repos/${REPO}/branches/${BASE}" '.commit.sha')" || die_closed "cannot read branch ${BASE}"
+    tip_api="$(api "repos/${REPO}/branches/$(urlencode "${BASE}")" '.commit.sha')" || die_closed "cannot read branch ${BASE}"
   fi
   merged="$(merged_pr_for "$tip_api" "$BASE")" || die_closed "commit-to-PR lookup failed for ${tip_api}"
   if [[ -n "$merged" ]]; then
