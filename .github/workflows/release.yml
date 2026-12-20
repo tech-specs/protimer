@@ -67,7 +67,8 @@ jobs:
             echo "::error::tag ${GITHUB_REF_NAME} does not match tauri.conf.json version ${VER} — bump the version before tagging (see docs/RELEASING.md)"
             exit 1
           fi
-          CARGO_VER=$(awk '/^\[workspace.package\]/{f=1;next} /^\[/{f=0} f && /^version *=/{gsub(/[" ]/,"",$3); print $3; exit}' Cargo.toml)
+          # tr: Cargo.toml is not LF-pinned, so Windows checkouts can be CRLF.
+          CARGO_VER=$(tr -d '\r' < Cargo.toml | awk '/^\[workspace.package\]/{f=1;next} /^\[/{f=0} f && /^version *=/{gsub(/[" ]/,"",$3); print $3; exit}')
           if [ "$CARGO_VER" != "$TAG" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml workspace version ${CARGO_VER}"
             exit 1
