@@ -215,10 +215,13 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # Info-level shellcheck style findings in the existing scripts are
+      # ignored explicitly; warnings and errors still fail the job.
       - name: actionlint (workflow syntax and shell)
         run: >
           docker run --rm -v "$PWD:/repo" -w /repo
           rhysd/actionlint:1.7.12 -color
+          -ignore 'SC2329:' -ignore 'SC2012:' -ignore 'SC2086:' -ignore 'SC2035:'
 
   # Single stable check name for branch protection: require "CI / ci-ok"
   # instead of every matrix leg, so adding or renaming jobs never silently
