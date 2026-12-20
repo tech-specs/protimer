@@ -8,8 +8,16 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded runs on a PR, but let every push to main finish so the
+# post-merge result is always recorded.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # Fail fast on flaky network instead of hanging a runner.
+  CARGO_NET_RETRY: 5
 
 jobs:
   test:
@@ -18,6 +26,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +36,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -48,22 +57,26 @@ jobs:
           npm ci
           npm run build
 
+      # Pure-JS checks: one OS is enough, the matrix adds no signal here.
       - name: Frontend wire-contract tests
+        if: runner.os == 'Linux'
         working-directory: ui
         run: npm test
 
       - name: Frontend svelte-check
+        if: runner.os == 'Linux'
         working-directory: ui
         run: npx svelte-check --tsconfig ./tsconfig.json
 
       - name: Rust tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Rust build (app)
-        run: cargo build -p protimer-app
+        run: cargo build -p protimer-app --locked
 
   smoke-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -74,7 +87,7 @@ jobs:
       - name: Install Linux system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev \
             xvfb openbox scrot imagemagick x11-utils
 
@@ -171,9 +184,11 @@ jobs:
           name: smoke-diagnostics
           path: /tmp/smoke/
           if-no-files-found: warn
+          retention-days: 7
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -184,7 +199,7 @@ jobs:
       - name: Install Linux system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -198,4 +213,27 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: actionlint (workflow syntax and shell)
+        run: >
+          docker run --rm -v "$PWD:/repo" -w /repo
+          rhysd/actionlint:1.7.12 -color
+
+  # Single stable check name for branch protection: require "CI / ci-ok"
+  # instead of every matrix leg, so adding or renaming jobs never silently
+  # drops a required check.
+  ci-ok:
+    if: always()
+    needs: [test, smoke-test, lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every required job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = "success" ] || { echo "::error::a required job finished as '$r'"; exit 1; }
+          done
