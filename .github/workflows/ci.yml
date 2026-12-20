@@ -16,7 +16,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Fail fast on flaky network instead of hanging a runner.
+  # Retry transient registry/network errors instead of failing the job.
   CARGO_NET_RETRY: 5
 
 jobs:
