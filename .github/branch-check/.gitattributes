@@ -1,0 +1,2 @@
+# Keep LF so bash runs these on Windows and the sha256 pins hold.
+* text eol=lf

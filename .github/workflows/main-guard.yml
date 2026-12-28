@@ -1,0 +1,59 @@
+# main-guard (D-306): detection only. Runs after every push to main and
+# fails when the new tip is not the merge commit of a merged PR whose head
+# passed the required gates. GitHub Free cannot block direct pushes, the
+# web Merge button or admin merges; this job only reports them afterward.
+name: main-guard
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  checks: read
+  pull-requests: read
+
+jobs:
+  main-guard:
+    name: main-guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BC_DIR: .github/branch-check
+      BC_SHA256: 60bafe855d437eef2f9ac1b0de8cbee7d7fa56f99e5dcd275813e40c61aea05a
+      BC_REF: ${{ github.sha }}
+      BASE: main
+    steps:
+      - name: Fetch and verify the branch-check module (no checkout, no actions)
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/branch-check"
+          mkdir -p "$d"
+          get() {
+            case "$1" in ""|.*|*[!A-Za-z0-9._-]*) echo "bad manifest entry: '$1'" >&2; exit 2 ;; esac
+            gh api -X GET -H "Accept: application/vnd.github.raw+json" \
+              "repos/$GITHUB_REPOSITORY/contents/$BC_DIR/$1?ref=$BC_REF" > "$d/$1"
+          }
+          get MANIFEST.sha256
+          get branch-check.sh
+          echo "$BC_SHA256  $d/branch-check.sh" | sha256sum --strict -c -
+          while read -r _ f; do get "$f"; done < "$d/MANIFEST.sha256"
+          bash "$d/branch-check.sh" verify-manifest "$d"
+      - name: Detect direct pushes and gate bypasses (detection only)
+        run: |
+          set -euo pipefail
+          rc=0
+          for attempt in 1 2 3; do
+            rc=0
+            bash "$RUNNER_TEMP/branch-check/branch-check.sh" push --repo "$GITHUB_REPOSITORY" \
+              --sha "$GITHUB_SHA" --base "$BASE" \
+              --require-file "$RUNNER_TEMP/branch-check/required-checks.txt" || rc=$?
+            if [ "$rc" -ne 1 ] || [ "$attempt" -eq 3 ]; then break; fi
+            echo "attempt $attempt failed; retrying in 20s (PR association can lag)"
+            sleep 20
+          done
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::main-guard: $GITHUB_SHA on $BASE did not come through a gated PR merge (detection only, nothing was blocked)"
+          fi
+          exit "$rc"

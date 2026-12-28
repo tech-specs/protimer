@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# pre-push hook from the tech-specs branch-check module (D-306).
+# In a bot clone (git config --local techspecs.botclone true) it refuses
+# pushes to refs/heads/main, refs/heads/master and refs/heads/dustin/*.
+# Those refs are human-push only. Clones without the marker are not
+# affected. This is a local guard: "git push --no-verify" skips it, and it
+# does nothing on the server.
+set -euo pipefail
+
+marker="$(git config --local --get techspecs.botclone 2>/dev/null || true)"
+marker="$(printf '%s' "$marker" | tr '[:upper:]' '[:lower:]')"
+case "$marker" in
+  ""|false|0|no|off) exit 0 ;;
+  *) ;; # any other value counts as a bot clone (fail closed)
+esac
+
+refused=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [[ -z "${remote_ref:-}" ]] && continue
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master|refs/heads/dustin/*)
+      printf 'pre-push: REFUSED %s -> %s (bot clone; this ref is human-push only)\n' \
+        "${local_ref:-?}" "$remote_ref" >&2
+      refused=1
+      ;;
+  esac
+  : "${local_sha:-}" "${remote_sha:-}"
+done
+
+if [[ "$refused" -ne 0 ]]; then
+  echo "pre-push: push a cursor/* branch instead and hand the SHA to the owner." >&2
+  exit 1
+fi
+exit 0
