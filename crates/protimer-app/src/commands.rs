@@ -119,7 +119,9 @@ pub fn list_monitors(app: AppHandle) -> Vec<MonitorInfo> {
     crate::windows::list_monitors(&app)
 }
 
-#[tauri::command]
+/// Async because it creates a window: on Windows that deadlocks from a
+/// synchronous command, which runs on the main thread (wry#583).
+#[tauri::command(async)]
 pub fn open_output(
     window: tauri::WebviewWindow,
     app: AppHandle,
@@ -151,7 +153,8 @@ pub fn frontend_log(window_id: String, message: String) {
     eprintln!("[webview {window_id}] {message}");
 }
 
-#[tauri::command]
+/// Async for the same reason as [`open_output`].
+#[tauri::command(async)]
 pub fn open_editor(window: tauri::WebviewWindow, app: AppHandle) -> CmdResult {
     require_control_window(&window)?;
     if let Some(existing) = app.get_webview_window("editor") {

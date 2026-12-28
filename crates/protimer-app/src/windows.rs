@@ -22,6 +22,33 @@ pub fn is_display_window(label: &str) -> bool {
     label.starts_with("display-")
 }
 
+/// Bring the operator console to the front, recreating it if it was closed.
+///
+/// Open outputs keep the app running after the console closes, so a stray
+/// click on its close button leaves the stage up with nothing to control it.
+/// Launching ProTimer again is the way back.
+pub fn surface_operator(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("operator") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    // Off this thread: creating a window inside an event handler deadlocks on
+    // Windows (wry#583).
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let windows = &app.config().app.windows;
+        let Some(config) = windows.iter().find(|w| w.label == "operator") else {
+            return;
+        };
+        let built = WebviewWindowBuilder::from_config(&app, config).and_then(|b| b.build());
+        if let Err(e) = built {
+            eprintln!("could not reopen the operator window: {e}");
+        }
+    });
+}
+
 pub fn list_monitors(app: &AppHandle) -> Vec<MonitorInfo> {
     let primary = app.primary_monitor().ok().flatten();
     let primary_pos = primary.as_ref().map(|m| (m.position().x, m.position().y));

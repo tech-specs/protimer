@@ -40,11 +40,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            // Second launch: surface the existing operator window.
-            if let Some(window) = app.get_webview_window("operator") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            windows::surface_operator(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
@@ -117,13 +113,17 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building ProTimer")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
+        .run(|app, event| match event {
+            RunEvent::Exit => {
                 // Clean exit: recovery is only for crashes. The rolling
                 // autosaves remain as ordinary backups.
                 let state = app.state::<AppState>();
                 protimer_persist::clear_recovery(&state.autosave_dir);
             }
+            // macOS relaunches a running app this way, not as a second process.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => windows::surface_operator(app),
+            _ => {}
         });
 }
 

@@ -5,6 +5,7 @@
 //! flips or state actually changed, so quiet shows cost nothing.
 
 use crate::state::{wall_ms, AppState};
+use chrono::Timelike;
 use protimer_core::{Command, CommandSource, Engine, Event, ShowMode, StateSnapshot};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -126,16 +127,9 @@ pub fn emit_snapshot(app: &AppHandle, snapshot: StateSnapshot) {
 }
 
 fn log_event(app: &AppHandle, event: &Event, source: CommandSource) {
-    let stamp = {
-        let ms = wall_ms();
-        let secs = (ms / 1000) % 86_400;
-        format!(
-            "{:02}:{:02}:{:02}",
-            secs / 3600,
-            (secs % 3600) / 60,
-            secs % 60
-        )
-    };
+    // Local time: the operator reads this against the clock in the room.
+    let now = chrono::Local::now().time();
+    let stamp = format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second());
     let source = match source {
         CommandSource::OperatorUi => "ui",
         CommandSource::Keyboard => "key",

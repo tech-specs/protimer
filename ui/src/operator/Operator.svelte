@@ -43,6 +43,8 @@
   let lastProjectPath: string | null = $state(null);
   let autosaveHealth: AutosaveHealth | null = $state(null);
   let messageInput: HTMLInputElement | null = $state(null);
+  // Last operation the backend refused (save, open, import, open output…).
+  let failure: string | null = $state(null);
   let lastRevs = "";
 
   async function refetchConfig() {
@@ -74,9 +76,16 @@
       }),
     ];
     window.addEventListener("keydown", onKey);
+    // Every panel awaits backend calls that can reject. One handler here means
+    // none of them can fail without the operator being told.
+    const onRejection = (e: PromiseRejectionEvent) => {
+      failure = e.reason instanceof Error ? e.reason.message : String(e.reason);
+    };
+    window.addEventListener("unhandledrejection", onRejection);
     return () => {
       unsubs.forEach((p) => p.then((un) => un()));
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("unhandledrejection", onRejection);
     };
   });
 
@@ -139,8 +148,15 @@
         filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
       }));
     if (!path) return;
-    lastProjectPath = path;
+    await saveTo(path);
+  }
+
+  // Save targets a path only once it has worked there. After a failed open or
+  // save, Ctrl+S must not overwrite a file that never became this show.
+  async function saveTo(path: string) {
     await saveProject(path);
+    lastProjectPath = path;
+    failure = null;
   }
 
   async function doSaveAs() {
@@ -149,8 +165,7 @@
       filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
     });
     if (!path) return;
-    lastProjectPath = path;
-    await saveProject(path);
+    await saveTo(path);
   }
 
   async function doOpen() {
@@ -159,8 +174,9 @@
       filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
     });
     if (typeof path !== "string") return;
-    lastProjectPath = path;
     await loadProject(path);
+    lastProjectPath = path;
+    failure = null;
     await refetchConfig();
   }
 
@@ -238,6 +254,13 @@
         <div class="clock mono">{fmtClock(snapshot.clock_ms)}</div>
       </div>
     </header>
+
+    {#if failure}
+      <div class="failure" role="alert">
+        <span>{failure}</span>
+        <button onclick={() => (failure = null)}>Dismiss</button>
+      </div>
+    {/if}
 
     <main>
       <RundownPanel {snapshot} bind:selectedIndex bind:selectedId />
@@ -394,6 +417,16 @@
   }
   .pf-note {
     font-size: 12px;
+  }
+  .failure {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+    background: var(--red);
+    color: #fff;
+    font-weight: 600;
   }
   .shell {
     display: flex;
