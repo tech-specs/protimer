@@ -74,6 +74,17 @@ export function fmtTimeOfDay(minutes: number): string {
 }
 
 /**
+ * Time of day for an edit field, on the show day and never wrapped: 26:30
+ * stays 26:30. Mirrors Rust's `TimeOfDay::format_show_day`. Prefilling a field
+ * with the wrapped form would move a past-midnight start a day earlier the
+ * next time the segment is saved.
+ */
+export function fmtShowDayTime(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  return `${String(h).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/**
  * Parse an operator-entered time of day into minutes since local midnight.
  * Accepts "9:15", "09:15" and bare "0915"; returns null for anything else so
  * a half-typed field never silently becomes a wrong schedule.

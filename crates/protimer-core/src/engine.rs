@@ -24,6 +24,11 @@ pub struct RuntimeState {
     /// The append-only run ledger (see `crate::ledger`).
     #[serde(default)]
     pub runs: Vec<SegmentRun>,
+    /// Index into `runs` from which the schedule diff counts, so a recovered
+    /// show does not get back the overrun a hard anchor already settled.
+    /// Absent in checkpoints written before this field existed.
+    #[serde(default)]
+    pub anchor_baseline: usize,
     pub timer_accumulated_ms: u64,
     pub timer_adjustment_ms: i64,
     pub timer_was_running: bool,
@@ -189,13 +194,7 @@ impl Engine {
         // close every prior run out of the effective set by marking this the
         // new baseline. History is untouched (the ledger is append-only) —
         // only the diff's starting point moves.
-        // An anchor without a scheduled start is meaningless (every entry
-        // path enforces that), so require both here rather than trusting a
-        // hand-edited or externally produced project file.
-        if self
-            .current_segment()
-            .is_some_and(|s| s.anchor && s.scheduled_start.is_some())
-        {
+        if self.current_segment().is_some_and(Segment::is_hard_anchor) {
             self.anchor_baseline = self.ledger.len();
         }
         if let Some(seg) = self.current_segment() {
@@ -467,6 +466,7 @@ impl Engine {
                 self.current_index = None;
                 self.timer.reset();
                 self.ledger.clear();
+                self.anchor_baseline = 0;
                 self.live_run = None;
                 vec![Event::RundownChanged, Event::CueChanged { index: None }]
             }
@@ -581,6 +581,7 @@ impl Engine {
                 self.current_index = None;
                 self.timer.reset();
                 self.ledger.clear();
+                self.anchor_baseline = 0;
                 self.live_run = None;
                 self.message = None;
                 self.blackout = false;
@@ -637,6 +638,18 @@ impl Engine {
         }
     }
 
+    /// Rundown index of the hard anchor the diff restarted at, or 0 when no
+    /// anchor has been entered. The run at the baseline is the anchor's own.
+    fn closed_before(&self) -> usize {
+        self.ledger
+            .get(self.anchor_baseline)
+            .and_then(|run| self.project.rundown.index_of(run.segment_id))
+            .filter(|&i| {
+                self.anchor_baseline > 0 || self.project.rundown.segments[i].is_hard_anchor()
+            })
+            .unwrap_or(0)
+    }
+
     pub fn diff_ms(&self, now: Instant) -> i64 {
         self.diff_ms_at(now, None)
     }
@@ -660,6 +673,7 @@ impl Engine {
             self.current_segment().map(|_| self.timer.elapsed(now)),
             self.project.settings.schedule_policy,
             self.current_index,
+            self.closed_before(),
         )
     }
 
@@ -754,6 +768,7 @@ impl Engine {
             current_index: self.current_index,
             current_segment_id: self.current_segment().map(|s| s.id),
             runs: self.ledger.clone(),
+            anchor_baseline: self.anchor_baseline,
             timer_accumulated_ms: self.timer.elapsed(now).as_millis() as u64,
             timer_adjustment_ms: self.timer.adjustment_ms(),
             timer_was_running: self.timer.is_running(),
@@ -783,6 +798,7 @@ impl Engine {
                 .current_index
                 .filter(|&i| i < self.project.rundown.segments.len()));
         self.ledger = rs.runs.clone();
+        self.anchor_baseline = rs.anchor_baseline.min(self.ledger.len());
         // Re-link the live run; a Live entry whose segment no longer matches
         // the restored cue is closed as abandoned — never a dangling fact.
         self.live_run = None;

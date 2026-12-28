@@ -16,6 +16,7 @@ use crate::container::{load_project, save_project, ProjectBundle};
 use crate::PersistError;
 use protimer_core::engine::RuntimeState;
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const CURRENT: &str = "current.ptshow";
@@ -131,7 +132,13 @@ fn write_checkpoint(
         project_crc32: identity.crc32,
     };
     let tmp = dir.join(format!("{RUNTIME}.tmp"));
-    std::fs::write(&tmp, serde_json::to_string_pretty(&checkpoint)?)?;
+    // Synced before the rename, like the project container: otherwise a power
+    // cut can leave the new name pointing at an empty file, and an unreadable
+    // checkpoint means no recovery is offered at all.
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(serde_json::to_string_pretty(&checkpoint)?.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&tmp, dir.join(RUNTIME))?;
     Ok(())
 }
@@ -207,6 +214,7 @@ mod tests {
             current_index: Some(0),
             current_segment_id: None,
             runs: vec![],
+            anchor_baseline: 0,
             timer_accumulated_ms: 30_000,
             timer_adjustment_ms: 0,
             timer_was_running: true,

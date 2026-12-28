@@ -198,7 +198,10 @@ pub fn export_csv(path: &Path, rundown: &Rundown) -> Result<(), PersistError> {
             seg.presenter.as_str(),
             &format_duration(seg.planned),
             seg.notes.as_str(),
-            &seg.scheduled_start.map(|t| t.format()).unwrap_or_default(),
+            // Unwrapped, so a past-midnight start reads back as itself.
+            &seg.scheduled_start
+                .map(|t| t.format_show_day())
+                .unwrap_or_default(),
             if seg.anchor { "yes" } else { "" },
         ])?;
     }
@@ -356,5 +359,21 @@ mod tests {
         assert_eq!(back.segments[1].planned, Duration::from_secs(3600));
         // Untimed segments stay untimed.
         assert_eq!(back.segments[2].scheduled_start, None);
+    }
+
+    #[test]
+    fn past_midnight_starts_survive_export_and_reimport() {
+        // 26:30 is 02:30 on the show's own next morning. Exporting the
+        // wrapped display form would re-import it a day early.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late.csv");
+        let late = TimeOfDay::parse("26:30").unwrap();
+        let mut rundown = Rundown::default();
+        rundown
+            .segments
+            .push(Segment::new("Last set", Duration::from_secs(1800)).at(late));
+        export_csv(&path, &rundown).unwrap();
+        let back = import_csv(&path).unwrap();
+        assert_eq!(back.segments[0].scheduled_start, Some(late));
     }
 }

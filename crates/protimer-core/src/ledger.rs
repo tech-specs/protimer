@@ -67,6 +67,10 @@ pub struct SegmentRun {
 /// - no run, index &lt; current cue (jumped over) -> Flexible: 0; Fixed:
 ///   `+planned`.
 ///
+/// `closed_before` is the rundown index of the hard anchor the diff restarted
+/// at (0 when there is none). Slots before it were settled when the anchor
+/// was entered, so having no run in `ledger` does not make them jumped over.
+///
 /// Runs of segments no longer in the rundown are retained as history but
 /// contribute nothing: the plan changed, and diff measures the current plan.
 ///
@@ -83,6 +87,7 @@ pub fn compute_diff(
     current_elapsed: Option<Duration>,
     policy: SchedulePolicy,
     current_index: Option<usize>,
+    closed_before: usize,
 ) -> i64 {
     rundown
         .segments
@@ -106,7 +111,7 @@ pub fn compute_diff(
                 },
                 None => {
                     // Jumped-over: operator has advanced past this slot.
-                    let past = current_index.is_some_and(|ci| idx < ci);
+                    let past = idx >= closed_before && current_index.is_some_and(|ci| idx < ci);
                     match (policy, past) {
                         (SchedulePolicy::FixedSchedule, true) => planned,
                         _ => 0,

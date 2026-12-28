@@ -1076,3 +1076,90 @@ fn flexible_policy_ignores_scheduled_starts() {
     let snap = e.snapshot_at(c.now(), 0, tod(23, 45));
     assert_eq!(snap.diff_ms, 100_000, "duration chain, not the clock");
 }
+
+// ---- Anchor baseline lifetime -------------------------------------------
+//
+// The baseline is an index into the ledger, so it is only meaningful for the
+// ledger it was taken from: it must reset with it and travel with it.
+
+/// Runs `scheduled_project` up to the hard anchor, leaving a non-zero
+/// baseline behind.
+fn engine_past_an_anchor() -> (Engine, Clock) {
+    let mut e = Engine::new(scheduled_project());
+    let mut c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(1800));
+    e.apply(Command::NextCue, c.now());
+    c.advance(secs(1800));
+    e.apply(Command::NextCue, c.now()); // Lunch — the hard anchor
+    (e, c)
+}
+
+#[test]
+fn a_new_show_plan_does_not_inherit_the_old_anchor_baseline() {
+    let overrun_first_segment = |e: &mut Engine, c: &mut Clock| {
+        e.apply(Command::StartTimer, c.now());
+        c.advance(secs(700)); // 100s over the 600s plan
+        e.diff_ms(c.now())
+    };
+
+    let (mut e, mut c) = engine_past_an_anchor();
+    e.apply(
+        Command::LoadProject {
+            project: project_3seg(),
+        },
+        c.now(),
+    );
+    assert_eq!(overrun_first_segment(&mut e, &mut c), 100_000, "load");
+
+    let (mut e, mut c) = engine_past_an_anchor();
+    e.apply(
+        Command::SetRundown {
+            rundown: project_3seg().rundown,
+        },
+        c.now(),
+    );
+    assert_eq!(overrun_first_segment(&mut e, &mut c), 100_000, "import");
+}
+
+#[test]
+fn segments_before_an_anchor_are_not_charged_after_it() {
+    // Everything before a hard anchor was closed out on entry. An untimed
+    // segment following it falls back to the duration chain, which must not
+    // mistake those closed-out segments for jumped-over ones.
+    let mut p = scheduled_project();
+    p.rundown.segments.push(Segment::new("Q&A", secs(600)));
+    let mut e = Engine::new(p);
+    let mut c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(600));
+    e.apply(Command::NextCue, c.now());
+    c.advance(secs(1200));
+    e.apply(Command::NextCue, c.now()); // Lunch — the hard anchor
+    c.advance(secs(3600));
+    e.apply(Command::NextCue, c.now()); // Q&A, untimed
+
+    // Every segment ran exactly to plan.
+    assert_eq!(e.snapshot_at(c.now(), 0, tod(13, 0)).diff_ms, 0);
+}
+
+#[test]
+fn crash_recovery_keeps_the_anchor_baseline() {
+    let mut p = scheduled_project();
+    p.settings.schedule_policy = SchedulePolicy::FlexibleRundown;
+    let mut e = Engine::new(p.clone());
+    let mut c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(1800)); // 20 min over
+    e.apply(Command::NextCue, c.now());
+    c.advance(secs(1200));
+    e.apply(Command::NextCue, c.now()); // Lunch — back on schedule
+    assert_eq!(e.diff_ms(c.now()), 0);
+
+    let rs = e.export_runtime(c.now(), 0);
+    // Through JSON, as the checkpoint is.
+    let rs = serde_json::from_str(&serde_json::to_string(&rs).unwrap()).unwrap();
+    let mut restored = Engine::new(p);
+    restored.restore_runtime(&rs, Duration::ZERO);
+    assert_eq!(restored.diff_ms(c.now()), 0);
+}

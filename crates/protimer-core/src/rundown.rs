@@ -103,6 +103,14 @@ impl TimeOfDay {
     pub fn format(self) -> String {
         format!("{:02}:{:02}", (self.0 / 60) % 24, self.0 % 60)
     }
+
+    /// `HH:MM` on the show day, without wrapping: `26:30` stays `26:30`.
+    /// The lossless counterpart of [`TimeOfDay::parse`] — use this wherever
+    /// the text will be read back (CSV export, edit fields), because the
+    /// wrapped form of a past-midnight start parses as a day earlier.
+    pub fn format_show_day(self) -> String {
+        format!("{:02}:{:02}", self.0 / 60, self.0 % 60)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -150,6 +158,13 @@ impl Segment {
     pub fn at(mut self, start: TimeOfDay) -> Self {
         self.scheduled_start = Some(start);
         self
+    }
+
+    /// True for an anchor that can actually hold: one with a time to start
+    /// at. Entry paths refuse an anchor without one, but a hand-edited or
+    /// externally produced project file can still carry it.
+    pub fn is_hard_anchor(&self) -> bool {
+        self.anchor && self.scheduled_start.is_some()
     }
 
     /// Mark this segment a hard anchor (see [`Segment::anchor`]).
