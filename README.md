@@ -27,9 +27,9 @@ Installers for every platform are on the
 | Windows 10/11 | `ProTimer_<version>_x64-setup.exe` | Per-user install, no admin needed |
 | Windows, **air-gapped rigs** | `ProTimer_<version>_x64_offline.msi` | WebView2 runtime embedded — installs with zero internet |
 | **macOS 10.15+** (Intel + Apple Silicon) | `ProTimer_<version>_universal.dmg` | One universal build; needs a one-time approval on first launch |
-| **Debian / Ubuntu** | `ProTimer_<version>_amd64.deb` | `sudo apt install ./ProTimer_*.deb` |
-| **Fedora / RHEL** | `ProTimer_<version>_x86_64.rpm` | `sudo dnf install ./ProTimer_*.rpm` |
-| **Any Linux** | `ProTimer_<version>_amd64.AppImage` | `chmod +x`, then run |
+| **Debian 12+ / Ubuntu 22.04+** | `ProTimer_<version>_amd64.deb` | `sudo apt install ./ProTimer_*.deb` |
+| **Fedora / RHEL 10** | `ProTimer_<version>_x86_64.rpm` | `sudo dnf install ./ProTimer_*.rpm`; RHEL needs EPEL |
+| **Other Linux** (glibc 2.35+) | `ProTimer_<version>_amd64.AppImage` | `chmod +x`, then run |
 
 Every release includes `SHA256SUMS.txt` for download verification. Releases
 are built by [`release.yml`](.github/workflows/release.yml) with enforced

@@ -56,7 +56,17 @@ xattr -dr com.apple.quarantine /Applications/ProTimer.app
 | `ProTimer_<version>_amd64.AppImage` | `chmod +x ProTimer_*.AppImage && ./ProTimer_*.AppImage` |
 
 The deb/rpm declare their dependencies (`libwebkit2gtk-4.1-0`, `libgtk-3-0`)
-and the package manager installs them; the AppImage bundles everything.
+and the package manager installs them; the AppImage bundles everything
+except glibc.
+
+| Package | Works on |
+|---|---|
+| deb | Ubuntu 22.04 or later, Debian 12 or later |
+| rpm | Fedora; RHEL 10 and its clones with EPEL enabled |
+| AppImage | Any x86-64 distribution with glibc 2.35 or later (`ldd --version`) |
+
+RHEL 9 is not supported: it has neither WebKitGTK 4.1 nor a recent enough
+glibc.
 
 ## Show-machine notes
 

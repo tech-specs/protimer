@@ -55,7 +55,19 @@ only, no release).
 Warnings fire above target; treat a new warning as a regression to explain
 in the release notes or fix before publishing.
 
-## 4. Review and publish
+## 4. Linux compatibility floor (enforced)
+
+The AppImage bundles the build machine's libraries, so it needs at least that
+machine's glibc. The Linux job is therefore pinned to `ubuntu-22.04` rather
+than `ubuntu-latest`, and the build fails if the AppImage needs glibc newer
+than 2.35.
+
+GitHub is retiring the `ubuntu-22.04` image, with April 2027 as the reported
+end date. When it goes, move to `ubuntu-24.04`, raise the limit in
+`release.yml`, and update the table in `INSTALL.md`: that drops the AppImage
+for Ubuntu 22.04 and Debian 12.
+
+## 5. Review and publish
 
 - Download at least one asset per OS from the draft and smoke-test it
   (launch, load a project, open an output, arm Show Mode).

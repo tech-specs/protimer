@@ -35,7 +35,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Oldest image with WebKitGTK 4.1, not -latest: the AppImage bundles
+          # this machine's libraries and will not start on a distro with an
+          # older glibc. Checked by "Enforce glibc floor" below.
+          - os: ubuntu-22.04
             name: linux
           - os: windows-latest
             name: windows
@@ -155,6 +158,11 @@ jobs:
           esac
           ls -la dist/
 
+      # Raising the floor drops distros: update docs/INSTALL.md with it.
+      - name: Enforce glibc floor
+        if: matrix.name == 'linux'
+        run: bash .github/scripts/check-glibc-floor.sh dist/*.AppImage 2.35
+
       - name: Enforce artifact size budget
         shell: bash
         run: |
@@ -223,8 +231,8 @@ jobs:
             | Windows 10/11 | `ProTimer_*_x64-setup.exe` | NSIS installer, per-user install |
             | Windows (air-gapped) | `ProTimer_*_x64_offline.msi` | WebView2 runtime embedded — no internet required |
             | macOS 10.15+ (Intel + Apple Silicon) | `ProTimer_*_universal.dmg` | Needs a one-time approval on first launch |
-            | Debian / Ubuntu | `ProTimer_*_amd64.deb` | `sudo apt install ./ProTimer_*_amd64.deb` |
-            | Fedora / RHEL | `ProTimer_*_x86_64.rpm` | `sudo dnf install ./ProTimer_*_x86_64.rpm` |
-            | Any Linux | `ProTimer_*_amd64.AppImage` | `chmod +x`, then run |
+            | Debian 12+ / Ubuntu 22.04+ | `ProTimer_*_amd64.deb` | `sudo apt install ./ProTimer_*_amd64.deb` |
+            | Fedora / RHEL 10 (needs EPEL) | `ProTimer_*_x86_64.rpm` | `sudo dnf install ./ProTimer_*_x86_64.rpm` |
+            | Other Linux (glibc 2.35+) | `ProTimer_*_amd64.AppImage` | `chmod +x`, then run |
 
             Verify downloads against `SHA256SUMS.txt`.
