@@ -127,3 +127,11 @@ the TypeScript mirrors. Regenerate after intentional changes with
 
 If you see rendering flicker on fullscreen outputs with certain GPU drivers,
 launch with `WEBKIT_DISABLE_COMPOSITING_MODE=1` as a troubleshooting flag.
+
+## Credits and thanks
+
+ProTimer is built with Tauri, Svelte, Tokio, axum, rosc and a lot of other people's good work. See [CREDITS.md](CREDITS.md) for who they are.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
