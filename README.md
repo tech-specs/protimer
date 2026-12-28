@@ -26,7 +26,7 @@ Installers for every platform are on the
 | **Windows 10/11** | `ProTimer_<version>_x64.msi` | Standard MSI installer |
 | Windows 10/11 | `ProTimer_<version>_x64-setup.exe` | Per-user install, no admin needed |
 | Windows, **air-gapped rigs** | `ProTimer_<version>_x64_offline.msi` | WebView2 runtime embedded — installs with zero internet |
-| **macOS 10.15+** (Intel + Apple Silicon) | `ProTimer_<version>_universal.dmg` | One universal build; right-click → Open on first launch |
+| **macOS 10.15+** (Intel + Apple Silicon) | `ProTimer_<version>_universal.dmg` | One universal build; needs a one-time approval on first launch |
 | **Debian / Ubuntu** | `ProTimer_<version>_amd64.deb` | `sudo apt install ./ProTimer_*.deb` |
 | **Fedora / RHEL** | `ProTimer_<version>_x86_64.rpm` | `sudo dnf install ./ProTimer_*.rpm` |
 | **Any Linux** | `ProTimer_<version>_amd64.AppImage` | `chmod +x`, then run |
@@ -37,12 +37,15 @@ size budgets (the standard installers stay in the tens of megabytes — this
 is a show tool, not an Electron app). See
 [docs/RELEASING.md](docs/RELEASING.md) for the release process.
 
-## Features (Phase 1)
+## Features
 
 - **Rundown / cue list** — segments with title, presenter, allotted time and
   notes; next/prev/jump; auto-start on advance; CSV import/export tolerant of
-  real-world producer spreadsheets (BOM, CRLF, quoted commas, `45`, `5:00`,
-  `1h30m` durations)
+  real-world producer spreadsheets (columns matched by header name, BOM, CRLF,
+  quoted commas, `45`, `5:00`, `1h30m` durations)
+- **Time-of-day scheduling** — optional scheduled start per segment, and hard
+  anchors for the times a show must hit; starts past midnight are written as
+  `26:30`
 - **Speaker timer** — green/amber/red thresholds (per-show default and
   per-segment override), negative counting + flash in overtime, live ±time
   adjustments that extend remaining without corrupting the schedule math
@@ -52,18 +55,22 @@ is a show tool, not an Electron app). See
   only when the operator advances
 - **Show Mode** — arm the show to block structural edits, project load,
   layout/output changes, and unconfirmed resets in Rust (not only the UI);
-  live transport and messaging stay immediate; Pause All on the transport bar
+  live transport and messaging stay immediate; Pause All on the transport bar.
+  A preflight check (rundown, schedule, outputs, autosave, LAN) runs before
+  arming, and the machine is kept awake while armed
 - **Messaging** — preset buttons (keys 1–9) + free text to the confidence
   monitors, optional flashing and auto-clear; blackout and flash-displays
 - **Multi-display** — one fullscreen output per monitor, each with its own
   layout (stage countdown vs producer TRT view); fixed 1920×1080 design
   canvas scaled to any resolution, so a single output into a distribution
-  amplifier works identically; monitor hotplug detection and Identify
+  amplifier works identically; monitor hotplug detection, Identify, and a
+  warning when an open display stops updating
 - **Branding** — theme color tokens and logo upload, embedded in the project
 - **Show safety** — `.ptshow` project files (zip container, atomic writes),
   rolling autosaves, crash recovery that restores cue position, actuals and
   clocks (optionally counting the downtime), close-request interception on
-  output windows
+  output windows. Closing the operator console leaves outputs running; launch
+  ProTimer again to get the console back
 - **Keyboard-first operation** — Space start/pause, ←/→ cues, ± adjust,
   B blackout, F flash, M message, 1–9 presets, Ctrl/Cmd+S save
 - **WYSIWYG layout editor** — drag/resize/snap components on the 1920×1080
@@ -79,12 +86,16 @@ is a show tool, not an Electron app). See
   source in the operator activity log. HTTP/WS return an authoritative
   applied/rejected ack (optional client `id`, resulting snapshot `seq`) —
   transport acceptance alone is never treated as engine success. OSC remains
-  fire-and-forget UDP.
+  fire-and-forget UDP. Full reference:
+  [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md)
 - **Headless/rack options** — `PROTIMER_LAN_PORT` / `PROTIMER_OSC_PORT` /
   `PROTIMER_LAN_PIN` auto-start the control server at launch;
-  `PROTIMER_AUTO_OPEN=1` reopens configured outputs (kiosk mode)
+  `PROTIMER_AUTO_OPEN=1` opens the default project's output at launch (the
+  last project is not reloaded)
 
-Roadmap: `.ptshow` input hardening, signing/notarization for installers,
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
+
+Roadmap: signing/notarization for installers, reopening the last project,
 structured audit log + diagnostics, accessibility modes (dense /
 high-visibility / reduced-flash), per-output test patterns, rundown
 drag-reorder.
@@ -95,10 +106,10 @@ drag-reorder.
 crates/protimer-core      Pure domain: timer engine, rundown, layouts, wire types.
                           No I/O, no async — deterministic and fully unit-tested.
 crates/protimer-persist   .ptshow container, CSV, autosave/recovery (all disk I/O).
-crates/protimer-server    Phase 2: axum HTTP/WS + OSC LAN control.
+crates/protimer-server    axum HTTP/WS + OSC LAN control.
 crates/protimer-app       Tauri 2 shell: engine actor, IPC commands, windows.
 ui/                       Svelte 5 + Vite multi-page frontend:
-                          operator console, display renderer (shared canvas).
+                          operator console, layout editor, display renderer.
 ```
 
 ## Building
@@ -113,10 +124,12 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev \
 ```sh
 cd ui && npm install && npm run build && cd ..
 cargo test --workspace          # engine, persistence, wire-contract tests
-cargo run -p protimer-app       # run the app
+cargo run -p protimer-app --features tauri/custom-protocol   # run the app
 ```
 
-Dev mode with hot reload: `cargo tauri dev` (requires `cargo install tauri-cli`).
+Without `--features tauri/custom-protocol` a debug build looks for the Vite dev
+server and shows "Connection refused". For hot reload, use `cargo tauri dev`
+(requires `cargo install tauri-cli --locked`), which starts that server itself.
 
 Wire-format golden fixtures are checked from both sides: `cargo test` verifies
 the Rust serialization, `cd ui && npm test` parses the same fixtures against

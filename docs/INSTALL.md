@@ -33,12 +33,18 @@ SmartScreen will interpose on first run: click **More info → Run anyway**.
 ## macOS 10.15+ (Intel and Apple Silicon)
 
 `ProTimer_<version>_universal.dmg` — one universal binary for both CPU
-families. Drag ProTimer to Applications, then **right-click → Open** the
-first time (double-clicking an unsigned app is blocked by Gatekeeper).
+families. Drag ProTimer to Applications and open it. macOS blocks an unsigned
+app the first time; allow it once:
+
+- **macOS 15 or later:** open **System Settings → Privacy & Security**, scroll
+  to the message about ProTimer and click **Open Anyway**.
+- **macOS 14 or earlier:** right-click ProTimer in Applications and choose
+  **Open**.
+
 If macOS still refuses, clear the quarantine flag:
 
 ```sh
-xattr -d com.apple.quarantine /Applications/ProTimer.app
+xattr -dr com.apple.quarantine /Applications/ProTimer.app
 ```
 
 ## Linux
@@ -60,6 +66,10 @@ and the package manager installs them; the AppImage bundles everything.
 - While **Show Mode** is armed the app inhibits system/display sleep
   (systemd-inhibit / caffeinate / SetThreadExecutionState). Still disable
   OS-level "install updates and restart" policies on show machines.
-- For rebooting rack machines, `PROTIMER_AUTO_OPEN=1` re-opens all
-  configured outputs at launch and `PROTIMER_LAN_PORT=<port>` auto-starts
-  the LAN remote.
+- If the operator console is closed while an output is open, the output keeps
+  running. Launch ProTimer again to get the console back.
+- For unattended machines, `PROTIMER_LAN_PORT=<port>` starts the LAN remote at
+  launch (see [REMOTE_CONTROL.md](REMOTE_CONTROL.md)) and
+  `PROTIMER_AUTO_OPEN=1` opens the default project's output. The last project
+  is not reloaded: after a reboot, open the show file or accept the recovery
+  prompt.

@@ -30,9 +30,13 @@ npm install
 npm run build
 cd ..
 
-# 2. Run the app
-cargo run -p protimer-app
+# 2. Run the app with the UI you just built
+cargo run -p protimer-app --features tauri/custom-protocol
 ```
+
+For hot reload, run `cargo tauri dev` instead (requires
+`cargo install tauri-cli --locked`). Without either, a debug build shows
+"Connection refused" because it looks for the Vite dev server.
 
 ## Running the checks CI runs
 
@@ -84,7 +88,7 @@ please respect them:
 
 ## Releases
 
-See [docs/RELEASING.md](docs/RELEASING.md) for the release process.
+If your change affects users, add a line to [CHANGELOG.md](CHANGELOG.md). See [docs/RELEASING.md](docs/RELEASING.md) for the release process.
 
 ## Code of conduct
 

@@ -222,7 +222,7 @@ jobs:
             | Windows 10/11 | `ProTimer_*_x64.msi` | Standard installer (needs internet once for WebView2) |
             | Windows 10/11 | `ProTimer_*_x64-setup.exe` | NSIS installer, per-user install |
             | Windows (air-gapped) | `ProTimer_*_x64_offline.msi` | WebView2 runtime embedded — no internet required |
-            | macOS 10.15+ (Intel + Apple Silicon) | `ProTimer_*_universal.dmg` | Right-click → Open on first launch |
+            | macOS 10.15+ (Intel + Apple Silicon) | `ProTimer_*_universal.dmg` | Needs a one-time approval on first launch |
             | Debian / Ubuntu | `ProTimer_*_amd64.deb` | `sudo apt install ./ProTimer_*_amd64.deb` |
             | Fedora / RHEL | `ProTimer_*_x86_64.rpm` | `sudo dnf install ./ProTimer_*_x86_64.rpm` |
             | Any Linux | `ProTimer_*_amd64.AppImage` | `chmod +x`, then run |

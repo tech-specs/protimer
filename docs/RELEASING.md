@@ -3,18 +3,28 @@
 Maintainer checklist. Releases are tag-driven and land as **drafts** — a
 human always reviews and clicks Publish.
 
-## 1. Bump the version
+## 1. Bump the version and changelog
 
-The version lives in two places; keep them identical:
+Keep these identical:
 
-- `crates/protimer-app/tauri.conf.json` → `"version"`
-- `Cargo.toml` (workspace) → `[workspace.package] version`
+- `crates/protimer-app/tauri.conf.json` → `"version"` (the tag is checked
+  against this one)
+- `Cargo.toml` (workspace) → `[workspace.package] version`, then run
+  `cargo check --workspace` to update `Cargo.lock`
+- `ui/package.json` and `ui/package-lock.json` →
+  `cd ui && npm version X.Y.Z --no-git-tag-version`
 
-Commit the bump on `main` (via a PR like any other change).
+Add a section for the version to `CHANGELOG.md`, including known limitations.
+Land it all on `main` via a PR like any other change.
+
+Then run the `Release` workflow by hand on `main` (**Actions → Release → Run
+workflow**). This dry run builds every bundle without creating a release, so
+packaging problems show up before the tag exists.
 
 ## 2. Tag and push
 
 ```sh
+git switch main && git pull
 git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
@@ -50,7 +60,11 @@ in the release notes or fix before publishing.
 - Download at least one asset per OS from the draft and smoke-test it
   (launch, load a project, open an output, arm Show Mode).
 - Check `SHA256SUMS.txt` covers every asset.
-- Edit the draft notes (highlights since the last tag), then **Publish**.
+- Paste the version's `CHANGELOG.md` section above the download table in the
+  draft notes, then **Publish**.
+
+If the draft is bad, delete the draft and the tag, fix `main`, and tag again.
+Once a release is published, never move its tag; ship a new patch version.
 
 ## Not yet automated
 
