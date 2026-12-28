@@ -74,6 +74,23 @@ pub fn translate(msg: &OscMessage) -> Option<RemoteCommandV1> {
     Some(cmd)
 }
 
+/// Deepest bundle nesting accepted. Real controllers send flat messages or a
+/// single bundle.
+const MAX_BUNDLE_DEPTH: usize = 16;
+
+/// The OSC decoder recurses once per nested bundle, and one datagram has room
+/// for thousands — enough to overflow the stack, which aborts the process.
+/// Every level needs its own `#bundle` tag, so counting tags bounds the depth
+/// without parsing anything.
+fn nesting_is_sane(datagram: &[u8]) -> bool {
+    const TAG: &[u8] = b"#bundle";
+    datagram
+        .windows(TAG.len())
+        .filter(|w| *w == TAG)
+        .nth(MAX_BUNDLE_DEPTH)
+        .is_none()
+}
+
 fn flatten(packet: OscPacket, out: &mut Vec<OscMessage>) {
     match packet {
         OscPacket::Message(msg) => out.push(msg),
@@ -91,6 +108,9 @@ pub async fn run_osc_listener(socket: UdpSocket, cmd_tx: mpsc::Sender<RemoteRequ
         let Ok((len, _peer)) = socket.recv_from(&mut buf).await else {
             continue;
         };
+        if !nesting_is_sane(&buf[..len]) {
+            continue;
+        }
         let Ok((_, packet)) = rosc::decoder::decode_udp(&buf[..len]) else {
             continue;
         };

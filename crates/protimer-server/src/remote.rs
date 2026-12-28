@@ -86,7 +86,9 @@ impl RemoteCommandV1 {
             R::ToggleTimer => Command::ToggleTimer,
             R::ResetTimer => Command::ResetTimer { confirm: false },
             R::AdjustTimer { delta_ms } => {
-                if delta_ms.abs() > MAX_ADJUST_MS {
+                // Not `abs()`: i64::MIN has none, and in release it wraps
+                // back to a negative number that passes the check.
+                if !(-MAX_ADJUST_MS..=MAX_ADJUST_MS).contains(&delta_ms) {
                     return Err(RemoteError::AdjustOutOfRange);
                 }
                 Command::AdjustTimer { delta_ms }
@@ -207,6 +209,18 @@ mod tests {
     #[test]
     fn bounds_are_enforced() {
         assert!(parse_remote_json(r#"{"type":"adjust_timer","delta_ms":999999999}"#).is_err());
+        // i64::MIN has no absolute value: it must not slip past the bound.
+        assert!(parse_remote_json(&format!(
+            r#"{{"type":"adjust_timer","delta_ms":{}}}"#,
+            i64::MIN
+        ))
+        .is_err());
+        for edge in [MAX_ADJUST_MS, -MAX_ADJUST_MS] {
+            assert!(
+                parse_remote_json(&format!(r#"{{"type":"adjust_timer","delta_ms":{edge}}}"#))
+                    .is_ok()
+            );
+        }
         let long = "x".repeat(MAX_MESSAGE_CHARS + 1);
         assert!(
             parse_remote_json(&format!(r#"{{"type":"set_message","text":"{long}"}}"#)).is_err()

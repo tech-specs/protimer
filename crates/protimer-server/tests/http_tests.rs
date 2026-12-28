@@ -76,10 +76,22 @@ async fn http_get(addr: std::net::SocketAddr, path: &str, pin: Option<&str>) -> 
 }
 
 async fn http_post(addr: std::net::SocketAddr, path: &str, body: &str) -> (u16, String) {
+    http_post_from(addr, path, body, None).await
+}
+
+async fn http_post_from(
+    addr: std::net::SocketAddr,
+    path: &str,
+    body: &str,
+    origin: Option<&str>,
+) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let origin = origin
+        .map(|o| format!("Origin: {o}\r\n"))
+        .unwrap_or_default();
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(req.as_bytes()).await.unwrap();
@@ -287,4 +299,49 @@ async fn oversized_body_is_rejected() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn cross_origin_command_post_is_rejected() {
+    // A web page on another site can POST here without a CORS preflight, so
+    // with no PIN set the Origin check is all that stops it.
+    let (handle, cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    spawn_ack_engine(cmd_rx);
+    let body = r#"{"type":"next_cue"}"#;
+    for (origin, want) in [
+        (Some("http://evil.example"), 403),
+        (Some("null"), 403),
+        (Some("http://localhost"), 200),
+        (None, 200),
+    ] {
+        let (status, _) = http_post_from(handle.http_addr, "/api/v1/command", body, origin).await;
+        assert_eq!(status, want, "origin {origin:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deeply_nested_osc_bundle_does_not_take_the_app_down() {
+    // The decoder recurses per nested bundle; unguarded, this one datagram
+    // overflows the stack and aborts the whole process.
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, true).await;
+    let osc_addr = handle.osc_addr.unwrap();
+    let nest = |levels: usize| {
+        let mut packet = b"/protimer/timer/start\0\0\0,\0\0\0".to_vec();
+        for _ in 0..levels {
+            let mut outer = b"#bundle\0\0\0\0\0\0\0\0\x01".to_vec();
+            outer.extend((packet.len() as u32).to_be_bytes());
+            outer.extend(&packet);
+            packet = outer;
+        }
+        packet
+    };
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    socket.send_to(&nest(3_200), osc_addr).await.unwrap();
+    // Still listening, and ordinary bundles still work.
+    socket.send_to(&nest(2), osc_addr).await.unwrap();
+    let req = tokio::time::timeout(Duration::from_secs(2), cmd_rx.recv())
+        .await
+        .expect("listener must survive the hostile datagram")
+        .unwrap();
+    assert!(matches!(req.command, Command::StartTimer));
 }

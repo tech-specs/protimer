@@ -148,6 +148,26 @@ fn pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
     }
 }
 
+/// Browsers attach Origin to WebSocket upgrades and cross-site POSTs; the
+/// bundled remote is served from this same host, so a present Origin must
+/// match our Host. Otherwise any web page open on a machine that can reach
+/// this server could drive a show that has no PIN. Programmatic clients
+/// (Companion etc.) send no Origin and pass.
+fn origin_ok(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let origin_host = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+        .unwrap_or(origin);
+    host.is_empty() || origin_host == host
+}
+
 async fn serve_remote_ui() -> impl IntoResponse {
     Html(remote_ui::REMOTE_HTML)
 }
@@ -176,6 +196,9 @@ async fn post_command(
     headers: HeaderMap,
     body: String,
 ) -> impl IntoResponse {
+    if !origin_ok(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-origin request rejected").into_response();
+    }
     if !pin_ok(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
     }
@@ -208,21 +231,8 @@ async fn ws_upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    // Origin check: browsers always send Origin on WS. The bundled remote is
-    // served from this same host, so a present Origin must match our Host.
-    // Programmatic clients (Companion etc.) send no Origin and pass.
-    if let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) {
-        let host = headers
-            .get("host")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let origin_host = origin
-            .strip_prefix("http://")
-            .or_else(|| origin.strip_prefix("https://"))
-            .unwrap_or(origin);
-        if !host.is_empty() && origin_host != host {
-            return (StatusCode::FORBIDDEN, "cross-origin WebSocket rejected").into_response();
-        }
+    if !origin_ok(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-origin WebSocket rejected").into_response();
     }
     // Programmatic clients may pre-authenticate via the PIN header;
     // browsers use the in-band handshake below.
