@@ -26,7 +26,7 @@ Get-FileHash .\ProTimer_<version>_x64.msi -Algorithm SHA256
 |---|---|
 | `ProTimer_<version>_x64.msi` | Standard install. Downloads Microsoft WebView2 on first install if the machine doesn't have it (needs internet once). |
 | `ProTimer_<version>_x64-setup.exe` | Same app, NSIS installer — per-user install, no admin rights needed. |
-| `ProTimer_<version>_x64_offline.msi` | **Air-gapped show machines.** The full WebView2 runtime is embedded — installs with no internet at all. Bigger download, same app. |
+| `ProTimer_<version>_x64_offline.msi` | **Air-gapped show machines.** The full WebView2 runtime is embedded — installs with no internet at all. Bigger download (about 290 MB), same app. |
 
 SmartScreen will interpose on first run: click **More info → Run anyway**.
 

@@ -50,7 +50,11 @@ only, no release).
 | deb / rpm / MSI / setup.exe | 40 MB | 75 MB |
 | DMG | 50 MB | 100 MB |
 | AppImage | 120 MB | 175 MB |
-| Offline MSI (embedded WebView2) | 175 MB | 225 MB |
+| Offline MSI (embedded WebView2) | 300 MB | 350 MB |
+
+The offline MSI is almost entirely Microsoft's WebView2 runtime (about 280 MB
+in December 2026; the app itself is about 6 MB), so its size follows Microsoft's
+releases. Growth in ProTimer shows up in the standard installers.
 
 Warnings fire above target; treat a new warning as a regression to explain
 in the release notes or fix before publishing.

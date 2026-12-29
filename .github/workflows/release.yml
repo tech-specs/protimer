@@ -16,7 +16,7 @@ name: Release
 #   NSIS setup.exe        40 MB     75 MB
 #   DMG                   50 MB    100 MB
 #   AppImage             120 MB    175 MB
-#   offline MSI (WV2)    175 MB    225 MB
+#   offline MSI (WV2)    300 MB    350 MB
 
 on:
   push:
@@ -185,7 +185,7 @@ jobs:
           }
           for f in dist/*.deb dist/*.rpm; do budget "$f" 40 75; done
           for f in dist/*.AppImage; do budget "$f" 120 175; done
-          for f in dist/*_offline.msi; do budget "$f" 175 225; done
+          for f in dist/*_offline.msi; do budget "$f" 300 350; done
           for f in dist/*_x64.msi dist/*-setup.exe; do
             case "$f" in *_offline.msi) ;; *) budget "$f" 40 75 ;; esac
           done
