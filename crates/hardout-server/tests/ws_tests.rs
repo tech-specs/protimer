@@ -5,15 +5,13 @@
 
 mod common;
 
-use futures_util::{SinkExt, StreamExt};
+use common::{next_json, ws_connect};
+use futures_util::SinkExt;
 use hardout_core::{Command, CommandSource, Engine, Project, Segment};
 use hardout_server::{start, CommandAck, RemoteRequest, ServerCfg, ServerHandle};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
-
-type WsStream =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn spawn_ack_engine(mut cmd_rx: mpsc::Receiver<RemoteRequest>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -55,25 +53,6 @@ async fn spawn_server(
     (handle, cmd_rx, snap_tx)
 }
 
-async fn ws_connect(handle: &ServerHandle) -> WsStream {
-    let url = format!("ws://{}/ws/v1", handle.http_addr);
-    let (stream, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-    stream
-}
-
-async fn next_json(ws: &mut WsStream) -> Option<serde_json::Value> {
-    loop {
-        match tokio::time::timeout(Duration::from_secs(2), ws.next()).await {
-            Ok(Some(Ok(Message::Text(text)))) => {
-                return serde_json::from_str(&text).ok();
-            }
-            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => return None,
-            Ok(Some(Ok(_))) => continue,
-            Ok(Some(Err(_))) | Err(_) => return None,
-        }
-    }
-}
-
 fn sample_snapshot() -> hardout_core::StateSnapshot {
     let mut project = Project::default();
     project
@@ -89,7 +68,7 @@ fn sample_snapshot() -> hardout_core::StateSnapshot {
 #[tokio::test]
 async fn no_pin_authenticates_immediately_and_streams() {
     let (handle, _cmd_rx, snap_tx) = spawn_server(None).await;
-    let mut ws = ws_connect(&handle).await;
+    let mut ws = ws_connect(&handle, "/ws/v1").await;
     let first = next_json(&mut ws).await.unwrap();
     assert_eq!(first["type"], "authenticated");
 
@@ -102,7 +81,7 @@ async fn no_pin_authenticates_immediately_and_streams() {
 async fn pin_flow_good_pin_and_command_ack() {
     let (handle, cmd_rx, snap_tx) = spawn_server(Some("1234".into())).await;
     spawn_ack_engine(cmd_rx);
-    let mut ws = ws_connect(&handle).await;
+    let mut ws = ws_connect(&handle, "/ws/v1").await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
 
     ws.send(Message::Text(
@@ -129,7 +108,7 @@ async fn pin_flow_good_pin_and_command_ack() {
 #[tokio::test]
 async fn bad_pin_gets_auth_failed_and_close() {
     let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
-    let mut ws = ws_connect(&handle).await;
+    let mut ws = ws_connect(&handle, "/ws/v1").await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
     ws.send(Message::Text(
         r#"{"type":"authenticate","pin":"9999"}"#.into(),
@@ -150,7 +129,7 @@ async fn no_state_leaks_and_no_commands_before_auth() {
     snap_tx.send_replace(Some(sample_snapshot()));
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    let mut ws = ws_connect(&handle).await;
+    let mut ws = ws_connect(&handle, "/ws/v1").await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
 
     // Try to issue a command INSTEAD of authenticating.
@@ -179,7 +158,7 @@ async fn no_state_leaks_and_no_commands_before_auth() {
 #[tokio::test]
 async fn silent_client_times_out() {
     let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
-    let mut ws = ws_connect(&handle).await;
+    let mut ws = ws_connect(&handle, "/ws/v1").await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
     // Say nothing; auth_timeout (300ms in tests) closes us out.
     let started = Instant::now();
@@ -214,14 +193,14 @@ async fn header_preauth_still_works_for_programmatic_clients() {
 async fn reconnect_after_failure_can_succeed() {
     let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
     // First attempt fails.
-    let mut ws = ws_connect(&handle).await;
+    let mut ws = ws_connect(&handle, "/ws/v1").await;
     next_json(&mut ws).await;
     ws.send(Message::Text(r#"{"type":"authenticate","pin":"0"}"#.into()))
         .await
         .unwrap();
     while next_json(&mut ws).await.is_some() {}
     // Fresh connection with the right PIN succeeds.
-    let mut ws2 = ws_connect(&handle).await;
+    let mut ws2 = ws_connect(&handle, "/ws/v1").await;
     assert_eq!(next_json(&mut ws2).await.unwrap()["type"], "auth_required");
     ws2.send(Message::Text(
         r#"{"type":"authenticate","pin":"1234"}"#.into(),
@@ -236,7 +215,7 @@ async fn ws_watch_delivers_latest_not_backlog() {
     // Slow clients must not replay a queue of stale 100 ms frames: after a
     // burst of updates, the next observed snapshot is the newest only.
     let (handle, _cmd_rx, snap_tx) = spawn_server(None).await;
-    let mut ws = ws_connect(&handle).await;
+    let mut ws = ws_connect(&handle, "/ws/v1").await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
 
     let mut project = Project::default();
@@ -288,7 +267,7 @@ async fn ws_rejected_ack_surfaces_engine_reason() {
             }
         }
     });
-    let mut ws = ws_connect(&handle).await;
+    let mut ws = ws_connect(&handle, "/ws/v1").await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
     ws.send(Message::Text(r#"{"id":"x","type":"pause_all"}"#.into()))
         .await
@@ -298,4 +277,25 @@ async fn ws_rejected_ack_surfaces_engine_reason() {
     assert_eq!(ack["status"], "rejected");
     assert_eq!(ack["reason"], "show mode blocks structural edits");
     assert_eq!(ack["seq"], 9);
+}
+
+#[tokio::test]
+async fn stopping_the_server_cuts_off_connected_clients() {
+    let (handle, mut cmd_rx, snap_tx) = spawn_server(None).await;
+    let mut remote = ws_connect(&handle, "/ws/v1").await;
+    let mut viewer = ws_connect(&handle, "/ws/v1/output").await;
+    for ws in [&mut remote, &mut viewer] {
+        assert_eq!(next_json(ws).await.unwrap()["type"], "authenticated");
+    }
+
+    handle.stop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let _ = remote
+        .send(Message::Text(r#"{"type":"next_cue"}"#.into()))
+        .await;
+    snap_tx.send_replace(Some(sample_snapshot()));
+    assert!(next_json(&mut remote).await.is_none(), "remote still fed");
+    assert!(next_json(&mut viewer).await.is_none(), "viewer still fed");
+    assert!(cmd_rx.try_recv().is_err(), "remote still in control");
 }

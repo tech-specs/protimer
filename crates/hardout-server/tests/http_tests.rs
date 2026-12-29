@@ -60,24 +60,9 @@ fn sample_snapshot() -> hardout_core::StateSnapshot {
 }
 
 async fn http_get(addr: std::net::SocketAddr, path: &str, pin: Option<&str>) -> (u16, String) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-    let pin_header = pin
-        .map(|p| format!("X-HardOut-Pin: {p}\r\n"))
-        .unwrap_or_default();
-    let req =
-        format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{pin_header}Connection: close\r\n\r\n");
-    stream.write_all(req.as_bytes()).await.unwrap();
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).await.unwrap();
-    let raw = String::from_utf8_lossy(&buf).to_string();
-    let status: u16 = raw
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+    let raw = common::get_raw(addr, path, pin).await;
     let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
-    (status, body)
+    (common::status(&raw), body)
 }
 
 async fn http_post(addr: std::net::SocketAddr, path: &str, body: &str) -> (u16, String) {
@@ -465,4 +450,35 @@ async fn a_crew_pin_that_would_give_away_control_is_refused() {
         let err = spawn_crew_server(pin, Some(crew)).await.err().unwrap();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     }
+}
+
+#[tokio::test]
+async fn a_kept_open_connection_ends_with_the_server() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    let mut stream = tokio::net::TcpStream::connect(handle.http_addr)
+        .await
+        .unwrap();
+    // No `Connection: close`: the connection stays open for more requests.
+    let get = "GET /assets/none HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    stream.write_all(get.as_bytes()).await.unwrap();
+    let mut buf = [0u8; 1024];
+    assert!(stream.read(&mut buf).await.unwrap() > 0);
+
+    handle.stop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let body = r#"{"type":"next_cue"}"#;
+    let post = format!(
+        "POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(post.as_bytes()).await;
+    assert!(matches!(stream.read(&mut buf).await, Ok(0) | Err(_)));
+    assert!(cmd_rx.try_recv().is_err(), "still in control");
+    assert!(
+        tokio::net::TcpStream::connect(handle.http_addr)
+            .await
+            .is_err(),
+        "still listening"
+    );
 }

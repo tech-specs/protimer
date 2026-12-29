@@ -2,11 +2,11 @@
 
 mod common;
 
-use futures_util::{SinkExt, StreamExt};
+use common::{next_json, status, ws_connect, WsStream};
+use futures_util::SinkExt;
 use hardout_core::{Command, Engine, Project, Segment, StateSnapshot};
 use hardout_server::{start, RemoteRequest, ServerCfg, ServerHandle};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
@@ -44,46 +44,15 @@ async fn spawn(
     (handle, cmd_rx, snap_tx)
 }
 
-/// The whole raw response, headers included.
 async fn get(handle: &ServerHandle, path: &str, pin: Option<&str>) -> String {
-    let mut stream = tokio::net::TcpStream::connect(handle.http_addr)
-        .await
-        .unwrap();
-    let pin = pin
-        .map(|p| format!("X-HardOut-Pin: {p}\r\n"))
-        .unwrap_or_default();
-    let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{pin}Connection: close\r\n\r\n");
-    stream.write_all(req.as_bytes()).await.unwrap();
-    let mut reply = String::new();
-    stream.read_to_string(&mut reply).await.unwrap();
-    reply
+    common::get_raw(handle.http_addr, path, pin).await
 }
 
-fn status(reply: &str) -> u16 {
-    reply.split(' ').nth(1).unwrap().parse().unwrap()
-}
-
-type Ws =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-async fn connect(handle: &ServerHandle, path: &str) -> Ws {
-    let url = format!("ws://{}{path}", handle.http_addr);
-    tokio_tungstenite::connect_async(url).await.unwrap().0
-}
-
-/// Next text frame, or `None` once closed or silent.
-async fn next(ws: &mut Ws) -> Option<serde_json::Value> {
-    match tokio::time::timeout(Duration::from_secs(2), ws.next()).await {
-        Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str(&text).ok(),
-        _ => None,
-    }
-}
-
-async fn authenticate(ws: &mut Ws, pin: &str) -> serde_json::Value {
-    assert_eq!(next(ws).await.unwrap()["type"], "auth_required");
+async fn authenticate(ws: &mut WsStream, pin: &str) -> serde_json::Value {
+    assert_eq!(next_json(ws).await.unwrap()["type"], "auth_required");
     let auth = serde_json::json!({"type": "authenticate", "pin": pin}).to_string();
     ws.send(Message::Text(auth.into())).await.unwrap();
-    next(ws).await.unwrap()["type"].clone()
+    next_json(ws).await.unwrap()["type"].clone()
 }
 
 #[tokio::test]
@@ -142,11 +111,11 @@ async fn a_logo_opened_as_a_page_cannot_run_scripts() {
 async fn the_crew_pin_streams_the_show_without_notes() {
     let (handle, _cmd_rx, snap_tx) = spawn(Some("1234"), Some("5678")).await;
     for pin in ["5678", "1234"] {
-        let mut ws = connect(&handle, "/ws/v1/output").await;
+        let mut ws = ws_connect(&handle, "/ws/v1/output").await;
         assert_eq!(authenticate(&mut ws, pin).await, "authenticated");
         // The current state right away, then every change.
         for _ in 0..2 {
-            let frame = next(&mut ws).await.unwrap();
+            let frame = next_json(&mut ws).await.unwrap();
             assert_eq!(frame["cue"]["current"]["title"], "Keynote");
             assert_eq!(frame["cue"]["next"]["title"], "Panel");
             assert!(!frame.to_string().contains("PRIVATE"), "{frame}");
@@ -158,27 +127,30 @@ async fn the_crew_pin_streams_the_show_without_notes() {
 #[tokio::test]
 async fn a_wrong_or_missing_pin_sees_nothing() {
     let (handle, _cmd_rx, _snap_tx) = spawn(Some("1234"), Some("5678")).await;
-    let mut ws = connect(&handle, "/ws/v1/output").await;
+    let mut ws = ws_connect(&handle, "/ws/v1/output").await;
     assert_eq!(authenticate(&mut ws, "0000").await, "auth_failed");
-    assert!(next(&mut ws).await.is_none());
+    assert!(next_json(&mut ws).await.is_none());
 
-    let mut silent = connect(&handle, "/ws/v1/output").await;
-    assert_eq!(next(&mut silent).await.unwrap()["type"], "auth_required");
-    assert_eq!(next(&mut silent).await.unwrap()["type"], "auth_failed");
+    let mut silent = ws_connect(&handle, "/ws/v1/output").await;
+    assert_eq!(
+        next_json(&mut silent).await.unwrap()["type"],
+        "auth_required"
+    );
+    assert_eq!(next_json(&mut silent).await.unwrap()["type"], "auth_failed");
 }
 
 #[tokio::test]
 async fn commands_from_a_viewer_go_nowhere() {
     let (handle, mut cmd_rx, snap_tx) = spawn(Some("1234"), Some("5678")).await;
     // Not even with the control PIN: this connection is for looking.
-    let mut ws = connect(&handle, "/ws/v1/output").await;
+    let mut ws = ws_connect(&handle, "/ws/v1/output").await;
     assert_eq!(authenticate(&mut ws, "1234").await, "authenticated");
-    next(&mut ws).await.unwrap();
+    next_json(&mut ws).await.unwrap();
     ws.send(Message::Text(r#"{"type":"next_cue"}"#.into()))
         .await
         .unwrap();
     snap_tx.send_replace(Some(snapshot_with_notes()));
-    let frame = next(&mut ws).await.unwrap();
+    let frame = next_json(&mut ws).await.unwrap();
     assert!(frame["seq"].is_number(), "still streaming: {frame}");
     assert!(cmd_rx.try_recv().is_err(), "no command may get through");
 }

@@ -107,7 +107,11 @@ pub(crate) async fn ws_upgrade(
     }
     let preauthed = viewer_pin_ok(&state, &headers);
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
-        .on_upgrade(move |socket| stream(socket, state, preauthed))
+        .on_upgrade(move |socket| {
+            state
+                .clone()
+                .until_stopped(stream(socket, state, preauthed))
+        })
 }
 
 async fn stream(mut socket: WebSocket, state: ServerState, preauthed: bool) {
