@@ -70,6 +70,34 @@ export interface StateSnapshot {
 }
 
 export type ShowMode = "setup" | "show";
+
+// ---- Crew page (GET /api/v1/crew) ----
+
+/// All times are ms since midnight on the show day.
+export interface CrewItem {
+  id: string;
+  title: string;
+  presenter: string;
+  planned_ms: number;
+  status: "past" | "standby" | "live" | "upcoming";
+  anchor: boolean;
+  planned_start_ms: number | null;
+  expected_start_ms: number | null; // null once started
+  expected_end_ms: number | null; // null once past
+  cut_needed_ms: number; // anchors: time the items before it must lose
+}
+
+export interface CrewView {
+  show: string;
+  now_ms: number | null;
+  show_mode: ShowMode;
+  timer: { remaining_ms: number; running: boolean; phase: Phase } | null;
+  late_ms: number | null; // negative = early
+  planned_end_ms: number | null;
+  expected_end_ms: number | null;
+  items: CrewItem[];
+}
+
 export type SchedulePolicy = "flexible_rundown" | "fixed_schedule";
 
 // ---- Rundown / project ----

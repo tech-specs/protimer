@@ -23,11 +23,11 @@ pub use remote::{RemoteCommandV1, RemoteError};
 use ack::make_request;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::Router;
-use protimer_core::{CommandSource, StateSnapshot};
+use protimer_core::{CommandSource, CrewView, StateSnapshot};
 use std::net::SocketAddr;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -40,6 +40,9 @@ pub struct ServerCfg {
     /// Optional 4-digit PIN for HTTP/WS (OSC stays open per venue convention;
     /// it has its own on/off switch via `osc_addr`).
     pub pin: Option<String>,
+    /// Optional second PIN that opens the crew page and nothing else, so the
+    /// crew can follow the rundown without being able to run the show.
+    pub crew_pin: Option<String>,
     /// How long an unauthenticated WS may sit before being closed.
     pub auth_timeout: std::time::Duration,
 }
@@ -50,7 +53,22 @@ impl ServerCfg {
             http_addr,
             osc_addr,
             pin,
+            crew_pin: None,
             auth_timeout: std::time::Duration::from_secs(10),
+        }
+    }
+
+    /// A crew PIN only means "view only" when the control PIN exists and
+    /// differs from it; anything else would hand out control by surprise.
+    pub fn check_pins(&self) -> Result<(), &'static str> {
+        match (&self.pin, &self.crew_pin) {
+            (None, Some(_)) => {
+                Err("A crew PIN needs a control PIN too, or anyone can open the remote")
+            }
+            (Some(pin), Some(crew)) if pin == crew => {
+                Err("The crew PIN must be different from the control PIN")
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -60,13 +78,16 @@ struct ServerState {
     cmd_tx: mpsc::Sender<RemoteRequest>,
     /// Latest-value snapshot fan-out (`None` until the first emit).
     snap_tx: watch::Sender<Option<StateSnapshot>>,
+    crew_tx: watch::Sender<Option<CrewView>>,
     pin: Option<String>,
+    crew_pin: Option<String>,
     auth_timeout: std::time::Duration,
 }
 
 pub struct ServerHandle {
     pub http_addr: SocketAddr,
     pub osc_addr: Option<SocketAddr>,
+    pub crew_pin_set: bool,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -90,11 +111,17 @@ pub async fn start(
     cfg: ServerCfg,
     cmd_tx: mpsc::Sender<RemoteRequest>,
     snap_tx: watch::Sender<Option<StateSnapshot>>,
+    crew_tx: watch::Sender<Option<CrewView>>,
 ) -> std::io::Result<ServerHandle> {
+    cfg.check_pins()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let crew_pin_set = cfg.crew_pin.is_some();
     let state = ServerState {
         cmd_tx: cmd_tx.clone(),
         snap_tx,
+        crew_tx,
         pin: cfg.pin.clone(),
+        crew_pin: cfg.crew_pin.clone(),
         auth_timeout: cfg.auth_timeout,
     };
 
@@ -103,6 +130,8 @@ pub async fn start(
     // Companion mappings. Both go through the same RemoteCommandV1 allowlist.
     let app = Router::new()
         .route("/", get(serve_remote_ui))
+        .route("/crew", get(serve_crew_ui))
+        .route("/api/v1/crew", get(get_crew))
         .route("/api/v1/state", get(get_state))
         .route("/api/v1/command", post(post_command))
         .route("/ws/v1", get(ws_upgrade))
@@ -133,19 +162,27 @@ pub async fn start(
     Ok(ServerHandle {
         http_addr,
         osc_addr,
+        crew_pin_set,
         tasks,
     })
+}
+
+fn sent_pin(headers: &HeaderMap) -> Option<&str> {
+    headers.get("x-protimer-pin").and_then(|v| v.to_str().ok())
 }
 
 fn pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
     match &state.pin {
         None => true,
-        Some(pin) => headers
-            .get("x-protimer-pin")
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v == pin)
-            .unwrap_or(false),
+        Some(pin) => sent_pin(headers) == Some(pin),
     }
+}
+
+/// The crew view opens with either PIN. The crew PIN is accepted here and
+/// nowhere else.
+fn crew_pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
+    pin_ok(state, headers)
+        || (state.crew_pin.is_some() && sent_pin(headers) == state.crew_pin.as_deref())
 }
 
 /// Browsers attach Origin to WebSocket upgrades and cross-site POSTs; the
@@ -170,6 +207,21 @@ fn origin_ok(headers: &HeaderMap) -> bool {
 
 async fn serve_remote_ui() -> impl IntoResponse {
     Html(remote_ui::REMOTE_HTML)
+}
+
+async fn serve_crew_ui() -> impl IntoResponse {
+    Html(remote_ui::CREW_HTML)
+}
+
+async fn get_crew(State(state): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
+    if !crew_pin_ok(&state, &headers) {
+        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+    }
+    let latest = state.crew_tx.borrow().clone();
+    match latest {
+        Some(view) => ([(header::CACHE_CONTROL, "no-store")], axum::Json(view)).into_response(),
+        None => (StatusCode::SERVICE_UNAVAILABLE, "no rundown yet").into_response(),
+    }
 }
 
 async fn get_state(State(state): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {

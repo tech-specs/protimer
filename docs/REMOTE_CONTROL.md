@@ -6,9 +6,10 @@ OSC** in the operator console, or at launch with environment variables:
 
 | Variable | Effect |
 |---|---|
-| `PROTIMER_LAN_PORT=4590` | Start HTTP/WebSocket on this port. Required for the other two. |
+| `PROTIMER_LAN_PORT=4590` | Start HTTP/WebSocket on this port. Required for the others. |
 | `PROTIMER_OSC_PORT=4591` | Also listen for OSC on this UDP port. |
 | `PROTIMER_LAN_PIN=1234` | Require this PIN from HTTP and WebSocket clients. |
+| `PROTIMER_LAN_CREW_PIN=5678` | A second PIN that opens only the [crew page](#crew-page). Needs `PROTIMER_LAN_PIN`, and must differ from it. |
 
 It listens on every network interface of the machine. **Without a PIN, anyone
 who can reach the port can run the show, and OSC never has a PIN.** Keep it on
@@ -21,11 +22,35 @@ capturing packets on the same network.
 
 Open `http://<machine-ip>:4590/` on a phone or tablet.
 
+## Crew page
+
+Open `http://<machine-ip>:4590/crew` on any phone, tablet or TV backstage. It
+shows the whole rundown with start times that move as the show runs late or
+early, and it has no controls.
+
+- An item follows straight on from the one before it, but is never expected
+  before its own scheduled start. Gaps in the plan absorb lateness.
+- A hard anchor always keeps its time. If the items before it no longer fit,
+  the page says how much time they must lose.
+- Before the first cue the page shows the plan. Once **Show Mode** is armed, a
+  late start moves the times too.
+- Durations alone are enough once the show is running. "Late" and "early" need
+  at least one scheduled start.
+- Segment notes are not shown.
+
+To share the page without sharing control, set a control PIN and a different
+**crew PIN**, and give the crew only the crew PIN. Without a crew PIN the page
+asks for the control PIN. **With no PIN at all, anyone on the network can open
+the browser remote and run the show.**
+
+The page updates every two seconds and says so when it loses its connection.
+
 ## HTTP
 
 | Method and path | Purpose |
 |---|---|
 | `GET /api/v1/state` | Current show state as JSON |
+| `GET /api/v1/crew` | The rundown with live start times; accepts either PIN |
 | `POST /api/v1/command` | Run one command |
 
 `/api/state` and `/api/command` are aliases kept for existing button mappings.
@@ -116,6 +141,15 @@ The fields most integrations need:
 | `blackout` | Whether the displays are blacked out |
 | `show_mode` | `setup` or `show` |
 | `seq` | Increases with each state |
+
+### Crew view
+
+`GET /api/v1/crew` returns `show`, `now_ms`, `timer`, `late_ms`,
+`planned_end_ms`, `expected_end_ms` and `items`. Each item has a `status`
+(`past`, `standby`, `live` or `upcoming`), `planned_start_ms`,
+`expected_start_ms`, `expected_end_ms` and `cut_needed_ms`. Times are
+milliseconds since midnight on the show day, so 02:30 the next morning is
+`95400000`. A time that is unknown or no longer applies is null.
 
 ## OSC
 

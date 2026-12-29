@@ -1,0 +1,39 @@
+{
+  "show": "Demo Show",
+  "now_ms": 33120000,
+  "show_mode": "setup",
+  "timer": {
+    "remaining_ms": 780000,
+    "running": true,
+    "phase": "green"
+  },
+  "late_ms": 0,
+  "planned_end_ms": 33900000,
+  "expected_end_ms": 33900000,
+  "items": [
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "title": "Keynote",
+      "presenter": "Dr. Example",
+      "planned_ms": 1200000,
+      "status": "live",
+      "anchor": false,
+      "planned_start_ms": 32400000,
+      "expected_start_ms": null,
+      "expected_end_ms": 33900000,
+      "cut_needed_ms": 0
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "title": "Satellite",
+      "presenter": "",
+      "planned_ms": 300000,
+      "status": "upcoming",
+      "anchor": true,
+      "planned_start_ms": 33600000,
+      "expected_start_ms": 33600000,
+      "expected_end_ms": 33900000,
+      "cut_needed_ms": 300000
+    }
+  ]
+}

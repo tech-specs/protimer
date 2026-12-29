@@ -88,8 +88,12 @@ is a show tool, not an Electron app). See
   transport acceptance alone is never treated as engine success. OSC remains
   fire-and-forget UDP. Full reference:
   [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md)
+- **Crew page** — a view-only page at `/crew` for phones and tablets backstage:
+  the whole rundown with start times that move as the show runs late, and a
+  warning when a hard anchor no longer fits. An optional crew PIN opens it
+  without giving away control
 - **Headless/rack options** — `PROTIMER_LAN_PORT` / `PROTIMER_OSC_PORT` /
-  `PROTIMER_LAN_PIN` auto-start the control server at launch;
+  `PROTIMER_LAN_PIN` / `PROTIMER_LAN_CREW_PIN` auto-start the control server at launch;
   `PROTIMER_AUTO_OPEN=1` opens the default project's output at launch (the
   last project is not reloaded)
 

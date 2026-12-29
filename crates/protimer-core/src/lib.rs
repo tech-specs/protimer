@@ -5,6 +5,7 @@
 //! deterministic and unit-testable.
 
 pub mod command;
+pub mod crew;
 pub mod engine;
 pub mod event;
 pub mod layout;
@@ -17,6 +18,7 @@ pub mod snapshot;
 pub mod timer;
 
 pub use command::{Command, CommandSource};
+pub use crew::{CrewItem, CrewStatus, CrewTimer, CrewView};
 pub use engine::Engine;
 pub use event::Event;
 pub use layout::{ComponentInstance, ComponentKind, Layout, Rect, Style, Theme};

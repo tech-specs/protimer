@@ -118,6 +118,30 @@ fn snapshot_shape() {
 }
 
 #[test]
+fn crew_view_shape() {
+    let mut project = Project::default();
+    project.meta.name = "Demo Show".into();
+    let mut first = Segment::new("Keynote", Duration::from_secs(1200)).at(TimeOfDay(540));
+    first.id = SegmentId(uuid::Uuid::nil());
+    first.presenter = "Dr. Example".into();
+    let mut second = Segment::new("Satellite", Duration::from_secs(300))
+        .at(TimeOfDay(560))
+        .anchored();
+    second.id = SegmentId(uuid::Uuid::from_u128(1));
+    project.rundown.segments = vec![first, second];
+
+    let mut engine = Engine::new(project);
+    let t0 = Instant::now();
+    engine.apply(Command::StartTimer, t0);
+    // 09:12, seven minutes in: five minutes too long for the 09:20 anchor.
+    let view = engine.crew_view(t0 + Duration::from_secs(420), Some(33_120_000));
+    assert_eq!(view.items[1].cut_needed_ms, 300_000);
+    golden("crew_view", &view);
+    let json = serde_json::to_string(&view).unwrap();
+    let _back: CrewView = serde_json::from_str(&json).unwrap();
+}
+
+#[test]
 fn layout_and_theme_shape() {
     golden("theme_default", &Theme::default());
     let stage = Layout::builtins()

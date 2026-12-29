@@ -2,6 +2,12 @@
 
 Notable changes to ProTimer. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Crew page: a view-only page on the show network with the whole rundown and
+  start times that move with the show. An optional crew PIN opens it without
+  giving away control. See [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md#crew-page).
+
 ## 0.2.0
 
 The first packaged release, for Windows, macOS and Linux.

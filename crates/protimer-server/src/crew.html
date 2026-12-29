@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProTimer Crew</title>
+<style>
+  :root {
+    --bg:#0d1117; --panel:#161b22; --border:#2d333b; --fg:#e6edf3;
+    --muted:#9aa4af; --accent:#38bdf8; --green:#21c55d; --amber:#f5a623; --red:#ff6b63;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif;
+         max-width:760px; margin-inline:auto; padding:0 12px 24px; }
+  .num { font-family:ui-monospace,monospace; font-variant-numeric:tabular-nums; }
+  header { position:sticky; top:0; background:var(--bg); padding:12px 0 10px; z-index:1;
+           border-bottom:1px solid var(--border); }
+  .top { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+  h1 { font-size:17px; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #clock { font-size:26px; font-weight:700; }
+  #late { font-size:20px; font-weight:700; margin-top:2px; }
+  #end { color:var(--muted); font-size:14px; margin-top:2px; }
+  #lost { background:#7a1f1a; color:#fff; font-weight:600; padding:10px 12px; border-radius:8px; margin-top:10px; }
+  ol { list-style:none; margin:12px 0 0; padding:0; }
+  li { display:grid; grid-template-columns:5.4em 1fr auto; gap:2px 12px; align-items:baseline;
+       padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--panel);
+       margin-bottom:8px; scroll-margin-top:130px; }
+  .start { font-size:20px; font-weight:700; grid-row:span 2; }
+  .was { display:block; font-size:13px; font-weight:400; color:var(--muted); text-decoration:line-through; }
+  .title { font-size:17px; font-weight:600; overflow-wrap:anywhere; }
+  .who { grid-column:2; color:var(--muted); font-size:14px; overflow-wrap:anywhere; }
+  .len { color:var(--muted); font-size:14px; }
+  .tag { grid-column:2 / -1; font-size:13px; }
+  .cut { color:var(--red); font-weight:600; }
+  .past { opacity:.55; }
+  .past .start { font-size:15px; font-weight:400; }
+  .live, .standby { border-color:var(--accent); }
+  .live .start, .standby .start { color:var(--accent); }
+  .left { grid-column:2 / -1; font-size:44px; font-weight:700; line-height:1.1; }
+  .ends { grid-column:2 / -1; color:var(--muted); font-size:14px; }
+  .green { color:var(--green); } .amber { color:var(--amber); }
+  .red, .overtime { color:var(--red); }
+  form { margin:18vh auto 0; max-width:300px; text-align:center; }
+  input, button { width:100%; font-size:18px; padding:12px; border-radius:8px; border:1px solid var(--border); margin-top:10px; }
+  input { background:#0a0e13; color:var(--fg); text-align:center; }
+  button { background:#1f6feb; color:#fff; font-weight:600; }
+  #note { color:var(--muted); text-align:center; margin-top:20vh; }
+  .stale ol, .stale #late, .stale #end { opacity:.45; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<form id="pinform" hidden>
+  <label for="pin">Enter the crew PIN</label>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+  <button>Show the rundown</button>
+  <p id="pinbad" class="red" role="alert" hidden>That PIN didn't work.</p>
+</form>
+<p id="note">Connecting…</p>
+<main id="main" hidden>
+  <header>
+    <div class="top"><h1 id="show"></h1><div id="clock" class="num"></div></div>
+    <div id="late"></div>
+    <div id="end"></div>
+    <div id="lost" role="alert" hidden></div>
+  </header>
+  <ol id="items"></ol>
+</main>
+<script>
+// View only: this page never sends a command. Times come from the show
+// machine as ms since midnight on the show day; this device's clock is used
+// only to count between updates.
+const POLL_MS = 2000, LOST_MS = 7000;
+const $ = (id) => document.getElementById(id);
+let view = null, gotAt = 0, currentId = null, timer = null, waitingForPin = false;
+
+let pin = null;
+try { pin = sessionStorage.getItem("crewPin"); } catch {}
+function keepPin(value) {
+  pin = value;
+  try { value === null ? sessionStorage.removeItem("crewPin") : sessionStorage.setItem("crewPin", value); } catch {}
+}
+
+const two = (n) => String(n).padStart(2, "0");
+// Nearest minute, so a cue taken half a second early doesn't read 09:14.
+const minute = (ms) => Math.round(ms / 60000);
+function hhmm(ms) {
+  const m = ((minute(ms) % 1440) + 1440) % 1440;
+  return `${two(Math.floor(m / 60))}:${two(m % 60)}`;
+}
+function clock(ms) {
+  const s = Math.floor(ms / 1000) % 86400;
+  return `${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
+function countdown(ms) {
+  const s = Math.floor(Math.abs(ms) / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return (ms <= -1000 ? "-" : "") + (h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`);
+}
+function length(ms) {
+  const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return [h && `${h} h`, m && `${m} min`, s % 60 && `${s % 60} s`].filter(Boolean).join(" ") || "0 min";
+}
+
+// Under half a minute over is not worth an alarm; above that, round up.
+const CUT_MS = 30000;
+const cutLength = (ms) => length(Math.ceil(ms / 60000) * 60000);
+
+// Rundown text comes from imported files, so it only ever goes in as text.
+function add(parent, cls, text) {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+
+function row(item) {
+  const li = document.createElement("li");
+  li.className = item.status;
+  li.dataset.id = item.id;
+  const planned = item.planned_start_ms, expected = item.expected_start_ms;
+  const time = expected ?? planned;
+  const start = add(li, "start num", item.status === "live" ? "NOW" : time === null ? "–" : hhmm(time));
+  if (expected !== null && planned !== null && minute(expected) !== minute(planned)) {
+    const was = document.createElement("span");
+    was.className = "was";
+    was.textContent = hhmm(planned);
+    start.append(was);
+  }
+  add(li, "title", item.title || "Untitled");
+  add(li, "len", length(item.planned_ms));
+  if (item.presenter) add(li, "who", item.presenter);
+  if (item.status === "live" || item.status === "standby") {
+    add(li, "left num", "").id = "left";
+    if (view.timer.phase === "overtime") add(li, "ends", "Over time");
+    else if (item.expected_end_ms !== null) add(li, "ends", `Ends about ${hhmm(item.expected_end_ms)}`);
+  }
+  if (item.status === "standby") add(li, "tag", "Standing by");
+  if (item.anchor && item.status === "upcoming") add(li, "tag", "Fixed start time");
+  if (item.cut_needed_ms >= CUT_MS) add(li, "tag cut", `Items before this must lose ${cutLength(item.cut_needed_ms)}`);
+  return li;
+}
+
+function render() {
+  $("show").textContent = view.show || "Rundown";
+  document.title = `${view.show || "Rundown"} · Crew`;
+  const late = view.late_ms === null ? null : minute(view.late_ms);
+  const cut = Math.max(0, ...view.items.map((i) => i.cut_needed_ms));
+  const mustCut = cut >= CUT_MS && !(late > 0);
+  $("late").textContent = mustCut ? `On time only if ${cutLength(cut)} is cut`
+    : late === null ? "" : late === 0 ? "On time"
+    : `Running ${length(Math.abs(late) * 60000)} ${late > 0 ? "late" : "early"}`;
+  $("late").className = mustCut || late > 0 ? "amber" : "green";
+  const end = view.expected_end_ms, plan = view.planned_end_ms;
+  $("end").textContent = end === null ? "" : `Show ends about ${hhmm(end)}`
+    + (plan !== null && minute(plan) !== minute(end) ? ` (planned ${hhmm(plan)})` : "");
+  $("items").replaceChildren(...view.items.map(row));
+  if (!view.items.length) add($("items"), "who", "The rundown is empty.");
+  const current = view.items.find((i) => i.status === "live" || i.status === "standby");
+  if (current && current.id !== currentId) {
+    document.querySelector(`li[data-id="${current.id}"]`).scrollIntoView({ block: "start" });
+  }
+  currentId = current ? current.id : null;
+  tick();
+}
+
+function tick() {
+  if (!view) return;
+  const age = performance.now() - gotAt;
+  $("clock").textContent = view.now_ms === null ? "" : clock(view.now_ms + age);
+  const left = $("left");
+  if (left && view.timer) {
+    left.textContent = countdown(view.timer.remaining_ms - (view.timer.running ? age : 0));
+    left.className = `left num ${view.timer.phase}`;
+  }
+  const lost = age > LOST_MS;
+  document.body.classList.toggle("stale", lost);
+  $("lost").hidden = !lost;
+  if (lost) $("lost").textContent = `Not connected. These times are ${length(Math.round(age / 1000) * 1000)} old.`;
+}
+
+function askForPin(wrong) {
+  waitingForPin = true;
+  view = null;
+  $("main").hidden = $("note").hidden = true;
+  $("pinform").hidden = false;
+  $("pinbad").hidden = !wrong;
+  $("pin").value = "";
+  $("pin").focus();
+}
+
+async function poll() {
+  clearTimeout(timer);
+  if (document.hidden || waitingForPin) return;
+  const abort = new AbortController();
+  const giveUp = setTimeout(() => abort.abort(), 4000);
+  try {
+    const res = await fetch("/api/v1/crew", {
+      cache: "no-store", signal: abort.signal,
+      headers: pin === null ? {} : { "X-ProTimer-Pin": pin },
+    });
+    if (res.status === 401) {
+      const wrong = pin !== null;
+      keepPin(null);
+      askForPin(wrong);
+      return;
+    }
+    if (res.ok) {
+      view = await res.json();
+      gotAt = performance.now();
+      $("note").hidden = true;
+      $("main").hidden = false;
+      render();
+    }
+  } catch { /* the banner says so once the data is old */ } finally {
+    clearTimeout(giveUp);
+  }
+  clearTimeout(timer);
+  timer = setTimeout(poll, POLL_MS);
+}
+
+$("pinform").addEventListener("submit", (e) => {
+  e.preventDefault();
+  // Header values must be plain ASCII; anything else can't be the PIN.
+  const value = $("pin").value.trim();
+  if (!/^[\x20-\x7e]+$/.test(value)) { $("pinbad").hidden = false; return; }
+  keepPin(value);
+  waitingForPin = false;
+  $("pinform").hidden = true;
+  $("note").hidden = false;
+  poll();
+});
+document.addEventListener("visibilitychange", poll);
+setInterval(tick, 250);
+poll();
+</script>
+</body>
+</html>

@@ -21,6 +21,14 @@ pub fn snapshot_now(state: &AppState, engine: &mut Engine, now: Instant) -> Stat
     engine.snapshot_at(now, wall_ms(), Some(state.local_tod_ms(armed)))
 }
 
+/// Refresh what the LAN crew page serves. Requests read this copy, so however
+/// many phones are watching, none of them ever waits on (or holds) the engine.
+fn publish_crew(state: &AppState, engine: &Engine, now: Instant) {
+    let armed = engine.show_mode() == ShowMode::Show;
+    let view = engine.crew_view(now, Some(state.local_tod_ms(armed)));
+    let _ = state.crew_tx.send_replace(Some(view));
+}
+
 /// Result of applying a command through the funnel — used for remote acks.
 #[derive(Debug, Clone)]
 pub struct DispatchResult {
@@ -38,6 +46,7 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) ->
     let (events, snapshot) = {
         let mut engine = crate::state::relock(&state.engine);
         let events = engine.apply_with_wall(cmd, now, wall_ms());
+        publish_crew(&state, &engine, now);
         (events, snapshot_now(&state, &mut engine, now))
     };
     let rejected = events.iter().find_map(|e| match e {
@@ -202,13 +211,19 @@ pub fn spawn_tick_task(app: AppHandle) {
                 let mut engine = crate::state::relock(&state.engine);
                 let events = engine.tick(now);
                 let snapshot = snapshot_now(&state, &mut engine, now);
-                let should_emit = {
+                let (should_emit, new_second) = {
                     let last = crate::state::relock(&state.last_emitted);
                     match last.as_ref() {
-                        Some(prev) => worth_emitting(prev, &snapshot),
-                        None => true,
+                        Some(prev) => (
+                            worth_emitting(prev, &snapshot),
+                            prev.clock_ms / 1000 != snapshot.clock_ms / 1000,
+                        ),
+                        None => (true, true),
                     }
                 };
+                if new_second {
+                    publish_crew(&state, &engine, now);
+                }
                 (events, snapshot, should_emit)
             };
             for event in &events {

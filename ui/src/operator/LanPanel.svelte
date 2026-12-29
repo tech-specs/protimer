@@ -6,6 +6,7 @@
     http_port: number | null;
     osc_port: number | null;
     pin_required: boolean;
+    crew_pin_set: boolean;
     addresses: string[];
   }
 
@@ -14,6 +15,7 @@
   let oscEnabled = $state(false);
   let oscPort = $state("4591");
   let pin = $state("");
+  let crewPin = $state("");
   let error = $state("");
 
   async function refresh() {
@@ -35,6 +37,7 @@
           oscEnabled,
           oscPort: Number(oscPort) || 4591,
           pin: pin.trim() || null,
+          crewPin: (pin.trim() && crewPin.trim()) || null,
         });
         return;
       }
@@ -61,9 +64,19 @@
     <div class="addrs mono">
       {#each status.addresses as addr (addr)}
         <div>http://{addr}:{status.http_port}/</div>
+        <div>http://{addr}:{status.http_port}/crew</div>
       {/each}
       {#if status.addresses.length === 0}
         <div class="muted">No LAN addresses detected</div>
+      {/if}
+    </div>
+    <div class="muted small">
+      The /crew page is view only: the rundown with live start times.
+      {#if status.crew_pin_set}
+        Give your crew the crew PIN, not the control PIN.
+      {:else if status.pin_required}
+        It needs the control PIN, which can also run the show. To share it
+        safely, restart the server with a crew PIN.
       {/if}
     </div>
     <div class="row">
@@ -81,6 +94,16 @@
     <div class="row">
       <span class="muted">PIN</span>
       <input class="port" bind:value={pin} placeholder="none" maxlength="8" />
+      <label class="row" title="Opens the view-only crew page and nothing else">
+        <span class="muted">Crew PIN</span>
+        <input
+          class="port"
+          bind:value={crewPin}
+          placeholder="none"
+          maxlength="8"
+          disabled={!pin.trim()}
+        />
+      </label>
       <span class="spacer"></span>
       <button class="primary" onclick={toggle}>Start server</button>
     </div>

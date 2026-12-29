@@ -1,4 +1,5 @@
 use crate::command::Command;
+use crate::crew::{project_times, CrewTimer, CrewView, CurrentCue};
 use crate::event::Event;
 use crate::ledger::{RunId, RunOutcome, SegmentRun};
 use crate::message::DisplayMessage;
@@ -760,6 +761,30 @@ impl Engine {
             doc_rev: self.doc_rev,
             show_mode: self.show_mode,
         }
+    }
+
+    /// The rundown with live start-time estimates (see [`crate::crew`]).
+    /// `tod_ms` is the same show-day time of day [`Engine::snapshot_at`] takes.
+    pub fn crew_view(&self, now: Instant, tod_ms: Option<i64>) -> CrewView {
+        let timer = self.current_segment().map(|seg| CrewTimer {
+            remaining_ms: self.timer.remaining_ms(seg.planned, now),
+            running: self.timer.is_running(),
+            phase: self.phase(now),
+        });
+        let current = self.current_index.zip(timer).map(|(index, t)| CurrentCue {
+            index,
+            started: t.running || !self.timer.elapsed(now).is_zero(),
+            remaining_ms: t.remaining_ms,
+        });
+        let armed = self.show_mode == ShowMode::Show;
+        let items = project_times(&self.project.rundown, current, tod_ms, armed);
+        CrewView::new(
+            self.project.meta.name.clone(),
+            self.show_mode,
+            timer,
+            tod_ms,
+            items,
+        )
     }
 
     /// Export the recoverable runtime position (see `RuntimeState`).

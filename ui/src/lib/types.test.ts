@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Command, Layout, Project, StateSnapshot, Theme } from "./types";
+import type { Command, CrewView, Layout, Project, StateSnapshot, Theme } from "./types";
 import { fmtShowDayTime, fmtTimeOfDay, parseTimeOfDay } from "./format";
 
 const FIXTURES = join(__dirname, "../../../crates/protimer-core/tests/fixtures/wire");
@@ -36,6 +36,21 @@ describe("wire contract", () => {
     expect(typeof snap.rundown_rev).toBe("number");
     expect(typeof snap.doc_rev).toBe("number");
     expect(["setup", "show"]).toContain(snap.show_mode);
+  });
+
+  it("crew view parses with expected shape", () => {
+    const crew = load<CrewView>("crew_view");
+    expect(crew.show).toBe("Demo Show");
+    expect(crew.timer?.running).toBe(true);
+    const [live, anchor] = crew.items;
+    expect(live.status).toBe("live");
+    expect(live.expected_start_ms).toBeNull();
+    expect(live.expected_end_ms).toBe(crew.now_ms! + crew.timer!.remaining_ms);
+    expect(anchor.status).toBe("upcoming");
+    expect(anchor.expected_start_ms).toBe(anchor.planned_start_ms);
+    expect(anchor.cut_needed_ms).toBe(300000);
+    // The operator's notes never leave the machine this way.
+    expect(live).not.toHaveProperty("notes");
   });
 
   it("command fixtures parse as tagged unions", () => {

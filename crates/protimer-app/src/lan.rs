@@ -14,6 +14,8 @@ pub struct LanStatus {
     pub http_port: Option<u16>,
     pub osc_port: Option<u16>,
     pub pin_required: bool,
+    /// A separate view-only PIN is set for the crew page.
+    pub crew_pin_set: bool,
     /// Non-loopback IPv4 addresses the venue can reach this machine on.
     pub addresses: Vec<String>,
 }
@@ -38,6 +40,7 @@ pub fn lan_status(state: tauri::State<AppState>) -> LanStatus {
             http_port: Some(handle.http_addr.port()),
             osc_port: handle.osc_addr.map(|a| a.port()),
             pin_required: *crate::state::relock(&state.lan_pin_required),
+            crew_pin_set: handle.crew_pin_set,
             addresses: lan_addresses(),
         },
         None => LanStatus {
@@ -45,13 +48,14 @@ pub fn lan_status(state: tauri::State<AppState>) -> LanStatus {
             http_port: None,
             osc_port: None,
             pin_required: false,
+            crew_pin_set: false,
             addresses: lan_addresses(),
         },
     }
 }
 
 /// Headless/rack auto-start: `PROTIMER_LAN_PORT=4590 [PROTIMER_OSC_PORT=4591]
-/// [PROTIMER_LAN_PIN=1234]` starts the LAN server at launch — for show
+/// [PROTIMER_LAN_PIN=1234] [PROTIMER_LAN_CREW_PIN=5678]` starts the LAN server at launch — for show
 /// machines that must always expose control without operator interaction.
 pub fn autostart_from_env(app: &AppHandle) {
     let Some(http_port) = std::env::var("PROTIMER_LAN_PORT")
@@ -64,6 +68,7 @@ pub fn autostart_from_env(app: &AppHandle) {
         .ok()
         .and_then(|p| p.parse::<u16>().ok());
     let pin = std::env::var("PROTIMER_LAN_PIN").ok();
+    let crew_pin = std::env::var("PROTIMER_LAN_CREW_PIN").ok();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         match start_lan_server_inner(
@@ -72,6 +77,7 @@ pub fn autostart_from_env(app: &AppHandle) {
             osc_port.is_some(),
             osc_port.unwrap_or(4591),
             pin,
+            crew_pin,
         )
         .await
         {
@@ -98,10 +104,11 @@ pub async fn start_lan_server(
     osc_enabled: bool,
     osc_port: u16,
     pin: Option<String>,
+    crew_pin: Option<String>,
 ) -> Result<LanStatus, String> {
     crate::commands::require_control_window(&window)?;
     drop(window);
-    start_lan_server_inner(app, http_port, osc_enabled, osc_port, pin).await
+    start_lan_server_inner(app, http_port, osc_enabled, osc_port, pin, crew_pin).await
 }
 
 /// Guard-free entry shared by the Tauri command (window-validated above) and
@@ -112,6 +119,7 @@ async fn start_lan_server_inner(
     osc_enabled: bool,
     osc_port: u16,
     pin: Option<String>,
+    crew_pin: Option<String>,
 ) -> Result<LanStatus, String> {
     let state = app.state::<AppState>();
     if crate::state::relock(&state.engine).show_mode() == ShowMode::Show {
@@ -123,6 +131,7 @@ async fn start_lan_server_inner(
         return Err("LAN server already running".into());
     }
     let pin = pin.filter(|p| !p.trim().is_empty());
+    let crew_pin = crew_pin.filter(|p| !p.trim().is_empty());
     let pin_required = pin.is_some();
 
     // Remote commands funnel through the same dispatch as every other surface.
@@ -152,7 +161,7 @@ async fn start_lan_server_inner(
         });
     }
 
-    let cfg = protimer_server::ServerCfg::new(
+    let mut cfg = protimer_server::ServerCfg::new(
         format!("0.0.0.0:{http_port}")
             .parse()
             .map_err(|e| format!("{e}"))?,
@@ -162,7 +171,9 @@ async fn start_lan_server_inner(
             .map_err(|e| format!("{e}"))?,
         pin,
     );
-    let handle = protimer_server::start(cfg, cmd_tx, state.snap_tx.clone())
+    cfg.crew_pin = crew_pin;
+    cfg.check_pins()?;
+    let handle = protimer_server::start(cfg, cmd_tx, state.snap_tx.clone(), state.crew_tx.clone())
         .await
         .map_err(|e| format!("failed to bind LAN server: {e}"))?;
 
@@ -171,6 +182,7 @@ async fn start_lan_server_inner(
         http_port: Some(handle.http_addr.port()),
         osc_port: handle.osc_addr.map(|a| a.port()),
         pin_required,
+        crew_pin_set: handle.crew_pin_set,
         addresses: lan_addresses(),
     };
     *crate::state::relock(&state.lan_pin_required) = pin_required;

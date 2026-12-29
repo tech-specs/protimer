@@ -32,10 +32,12 @@ async fn spawn_server(
             http_addr: "127.0.0.1:0".parse().unwrap(),
             osc_addr: osc.then(|| "127.0.0.1:0".parse().unwrap()),
             pin,
+            crew_pin: None,
             auth_timeout: Duration::from_millis(300),
         },
         cmd_tx,
         snap_tx.clone(),
+        watch::channel(None).0,
     )
     .await
     .unwrap();
@@ -344,4 +346,109 @@ async fn osc_listener_survives_a_deeply_nested_bundle() {
         .expect("listener must survive the hostile datagram")
         .unwrap();
     assert!(matches!(req.command, Command::StartTimer));
+}
+
+/// A server whose crew channel already holds a one-item rundown.
+async fn spawn_crew_server(
+    pin: Option<&str>,
+    crew_pin: Option<&str>,
+) -> std::io::Result<(protimer_server::ServerHandle, mpsc::Receiver<RemoteRequest>)> {
+    let mut segment = Segment::new("Keynote <b>", Duration::from_secs(600));
+    segment.notes = "PRIVATE NOTE".into();
+    let mut project = Project::default();
+    project.rundown.segments.push(segment);
+    let mut engine = Engine::new(project);
+    let now = Instant::now();
+    engine.apply(Command::StartTimer, now);
+    let view = engine.crew_view(now, Some(9 * 3_600_000));
+
+    let mut cfg = ServerCfg::new(
+        "127.0.0.1:0".parse().unwrap(),
+        None,
+        pin.map(str::to_string),
+    );
+    cfg.crew_pin = crew_pin.map(str::to_string);
+    let (cmd_tx, cmd_rx) = mpsc::channel(64);
+    let snap_tx = watch::channel(Some(sample_snapshot())).0;
+    let handle = start(cfg, cmd_tx, snap_tx, watch::channel(Some(view)).0).await?;
+    Ok((handle, cmd_rx))
+}
+
+#[tokio::test]
+async fn crew_page_and_view_are_served() {
+    let (handle, _cmd_rx) = spawn_crew_server(None, None).await.unwrap();
+    let (status, page) = http_get(handle.http_addr, "/crew", None).await;
+    assert_eq!(status, 200);
+    assert!(page.contains("ProTimer Crew"));
+    let (status, body) = http_get(handle.http_addr, "/api/v1/crew", None).await;
+    assert_eq!(status, 200);
+    let view: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(view["items"][0]["title"], "Keynote <b>");
+    assert_eq!(view["items"][0]["status"], "live");
+    assert_eq!(view["items"][0]["expected_end_ms"], 9 * 3_600_000 + 600_000);
+    assert!(!body.contains("PRIVATE NOTE"), "notes are the operator's");
+}
+
+#[tokio::test]
+async fn crew_view_is_unavailable_before_the_first_update() {
+    let (handle, _cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    let (status, _) = http_get(handle.http_addr, "/api/v1/crew", None).await;
+    assert_eq!(status, 503);
+}
+
+#[tokio::test]
+async fn crew_pin_opens_the_crew_view_and_nothing_else() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (handle, mut cmd_rx) = spawn_crew_server(Some("1234"), Some("5678")).await.unwrap();
+    let addr = handle.http_addr;
+    assert!(handle.crew_pin_set);
+    for (pin, want) in [
+        (Some("5678"), 200),
+        (Some("1234"), 200),
+        (Some("0000"), 401),
+        (None, 401),
+    ] {
+        let (status, _) = http_get(addr, "/api/v1/crew", pin).await;
+        assert_eq!(status, want, "crew view with {pin:?}");
+    }
+    for path in ["/api/v1/state", "/api/state"] {
+        assert_eq!(http_get(addr, path, Some("5678")).await.0, 401, "{path}");
+    }
+
+    // Commands: refused over HTTP and over an authenticating WebSocket.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let body = r#"{"type":"next_cue"}"#;
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let req = format!(
+        "POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nX-ProTimer-Pin: 5678\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.unwrap();
+    assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/v1"))
+        .await
+        .unwrap();
+    let first = ws.next().await.unwrap().unwrap().into_text().unwrap();
+    assert!(first.contains("auth_required"));
+    ws.send(Message::Text(
+        r#"{"type":"authenticate","pin":"5678"}"#.into(),
+    ))
+    .await
+    .unwrap();
+    let second = ws.next().await.unwrap().unwrap().into_text().unwrap();
+    assert!(second.contains("auth_failed"), "{second}");
+    assert!(cmd_rx.try_recv().is_err(), "no command may get through");
+}
+
+#[tokio::test]
+async fn a_crew_pin_that_would_give_away_control_is_refused() {
+    for (pin, crew) in [(None, "5678"), (Some("1234"), "1234")] {
+        let err = spawn_crew_server(pin, Some(crew)).await.err().unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
 }
