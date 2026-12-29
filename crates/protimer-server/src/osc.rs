@@ -102,21 +102,24 @@ fn flatten(packet: OscPacket, out: &mut Vec<OscMessage>) {
     }
 }
 
+/// Every message in one datagram; empty if it is malformed or hostile.
+fn decode(datagram: &[u8]) -> Vec<OscMessage> {
+    let mut messages = Vec::new();
+    if nesting_is_sane(datagram) {
+        if let Ok((_, packet)) = rosc::decoder::decode_udp(datagram) {
+            flatten(packet, &mut messages);
+        }
+    }
+    messages
+}
+
 pub async fn run_osc_listener(socket: UdpSocket, cmd_tx: mpsc::Sender<RemoteRequest>) {
     let mut buf = vec![0u8; 65_536];
     loop {
         let Ok((len, _peer)) = socket.recv_from(&mut buf).await else {
             continue;
         };
-        if !nesting_is_sane(&buf[..len]) {
-            continue;
-        }
-        let Ok((_, packet)) = rosc::decoder::decode_udp(&buf[..len]) else {
-            continue;
-        };
-        let mut messages = Vec::new();
-        flatten(packet, &mut messages);
-        for msg in &messages {
+        for msg in &decode(&buf[..len]) {
             if let Some(remote) = translate(msg) {
                 // Bounds enforced at the same boundary as HTTP/WS.
                 let Ok(cmd) = remote.into_command() else {
@@ -139,6 +142,26 @@ mod tests {
             addr: addr.to_string(),
             args,
         }
+    }
+
+    #[test]
+    fn nested_bundles_are_bounded() {
+        let nest = |levels: usize| {
+            let mut packet = b"/protimer/timer/start\0\0\0,\0\0\0".to_vec();
+            for _ in 0..levels {
+                let mut outer = b"#bundle\0\0\0\0\0\0\0\0\x01".to_vec();
+                outer.extend((packet.len() as u32).to_be_bytes());
+                outer.extend(&packet);
+                packet = outer;
+            }
+            packet
+        };
+        assert_eq!(decode(&nest(0)).len(), 1);
+        assert_eq!(decode(&nest(MAX_BUNDLE_DEPTH)).len(), 1);
+        assert_eq!(decode(&nest(MAX_BUNDLE_DEPTH + 1)).len(), 0);
+        // As deep as one datagram can hold: overflows the stack, and so aborts
+        // the process, if it ever reaches the decoder.
+        assert_eq!(decode(&nest(3_200)).len(), 0);
     }
 
     #[test]

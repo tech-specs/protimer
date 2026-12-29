@@ -320,9 +320,9 @@ async fn cross_origin_command_post_is_rejected() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn deeply_nested_osc_bundle_does_not_take_the_app_down() {
-    // The decoder recurses per nested bundle; unguarded, this one datagram
-    // overflows the stack and aborts the whole process.
+async fn osc_listener_survives_a_deeply_nested_bundle() {
+    // Sized to fit macOS's 9216-byte limit on sending a datagram; the unit test
+    // in osc.rs covers the full depth.
     let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, true).await;
     let osc_addr = handle.osc_addr.unwrap();
     let nest = |levels: usize| {
@@ -336,7 +336,7 @@ async fn deeply_nested_osc_bundle_does_not_take_the_app_down() {
         packet
     };
     let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    socket.send_to(&nest(3_200), osc_addr).await.unwrap();
+    socket.send_to(&nest(400), osc_addr).await.unwrap();
     // Still listening, and ordinary bundles still work.
     socket.send_to(&nest(2), osc_addr).await.unwrap();
     let req = tokio::time::timeout(Duration::from_secs(2), cmd_rx.recv())
