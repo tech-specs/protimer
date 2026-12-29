@@ -1,3 +1,4 @@
+use crate::alerts::ZeroCrossing;
 use crate::command::Command;
 use crate::crew::{project_times, CrewTimer, CrewView, CurrentCue};
 use crate::event::Event;
@@ -63,6 +64,8 @@ pub struct Engine {
     message: Option<DisplayMessage>,
     blackout: bool,
     flash_seq: u64,
+    zero_crossing: ZeroCrossing,
+    time_up_seq: u64,
     theme_rev: u32,
     layout_rev: u32,
     rundown_rev: u32,
@@ -90,6 +93,8 @@ impl Engine {
             message: None,
             blackout: false,
             flash_seq: 0,
+            zero_crossing: ZeroCrossing::default(),
+            time_up_seq: 0,
             theme_rev: 0,
             layout_rev: 0,
             rundown_rev: 0,
@@ -134,6 +139,7 @@ impl Engine {
             | RemoveSegment { .. }
             | MoveSegment { .. }
             | SetRundown { .. }
+            | AppendSegments { .. }
             | SetTheme { .. }
             | SetDefaultThresholds { .. }
             | SetAutoStart { .. }
@@ -145,6 +151,7 @@ impl Engine {
             | LoadProject { .. } => {
                 Some("structural change blocked while Show Mode is armed — exit Show Mode first")
             }
+            SetTimeUpBell { .. } => None,
             // Draft save / discard never mutates live outputs.
             UpsertLayout { .. } | DiscardLayoutDraft { .. } => None,
             _ => None,
@@ -190,6 +197,7 @@ impl Engine {
         );
         self.current_index = index;
         self.timer.reset();
+        self.zero_crossing.disarm();
         // A hard anchor starts at its scheduled time no matter what ran long
         // before it, so on entry the show IS on schedule by definition:
         // close every prior run out of the effective set by marking this the
@@ -471,6 +479,10 @@ impl Engine {
                 self.live_run = None;
                 vec![Event::RundownChanged, Event::CueChanged { index: None }]
             }
+            AppendSegments { segments } => {
+                self.project.rundown.segments.extend(segments);
+                vec![Event::RundownChanged]
+            }
             SetTheme { theme } => {
                 self.project.theme = theme;
                 self.theme_rev += 1;
@@ -486,6 +498,10 @@ impl Engine {
             }
             SetSchedulePolicy { policy } => {
                 self.project.settings.schedule_policy = policy;
+                vec![]
+            }
+            SetTimeUpBell { on } => {
+                self.project.settings.time_up_bell = on;
                 vec![]
             }
             SetShowMode { mode } => {
@@ -602,6 +618,7 @@ impl Engine {
         {
             self.rundown_rev += 1;
         }
+        events.extend(self.check_time_up(now));
         events.extend(self.check_phase(now));
         events
     }
@@ -615,8 +632,21 @@ impl Engine {
                 events.push(Event::MessageCleared);
             }
         }
+        events.extend(self.check_time_up(now));
         events.extend(self.check_phase(now));
         events
+    }
+
+    fn check_time_up(&mut self, now: Instant) -> Option<Event> {
+        let remaining_ms = self
+            .current_segment()
+            .map(|seg| self.timer.remaining_ms(seg.planned, now));
+        self.zero_crossing
+            .observe(remaining_ms, self.timer.is_running())
+            .then(|| {
+                self.time_up_seq += 1;
+                Event::TimeUp
+            })
     }
 
     fn check_phase(&mut self, now: Instant) -> Vec<Event> {
@@ -755,6 +785,7 @@ impl Engine {
             }),
             blackout: self.blackout,
             flash_seq: self.flash_seq,
+            time_up_seq: self.time_up_seq,
             theme_rev: self.theme_rev,
             layout_rev: self.layout_rev,
             rundown_rev: self.rundown_rev,

@@ -157,6 +157,7 @@ fn describe(event: &Event) -> String {
         TimerStarted => "timer started".into(),
         TimerPaused => "timer paused".into(),
         TimerReset => "timer reset".into(),
+        TimeUp => "time is up".into(),
         TimerAdjusted { delta_ms } => format!("timer adjusted {:+}s", delta_ms / 1000),
         PhaseChanged { phase } => format!("phase -> {phase:?}").to_lowercase(),
         CueChanged { index } => match index {
@@ -191,6 +192,7 @@ fn worth_emitting(prev: &StateSnapshot, next: &StateSnapshot) -> bool {
         || prev.message != next.message
         || prev.blackout != next.blackout
         || prev.flash_seq != next.flash_seq
+        || prev.time_up_seq != next.time_up_seq
         || prev.theme_rev != next.theme_rev
         || prev.layout_rev != next.layout_rev
         || prev.rundown_rev != next.rundown_rev

@@ -7,6 +7,18 @@ Notable changes to HardOut. Versions follow [Semantic Versioning](https://semver
 - Crew page: a view-only page on the show network with the whole rundown and
   start times that move with the show. An optional crew PIN opens it without
   giving away control. See [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md#crew-page).
+- Bell when time is up: an optional sound on the operator's computer, off by
+  default. Press **Test** to check that it can be heard.
+- Paste a rundown straight from Excel or Google Sheets.
+- CSV files and pasted rows open in a preview first, where you add them to the
+  rundown or replace it. A duration or start time that could not be read is
+  pointed out. It used to become 10 minutes, or no start time, without a word.
+- Imports understand more of what spreadsheets write: `9:00 AM`, `45 min`, and
+  files separated by semicolons.
+
+The bell's timing and the paste feature are adapted from
+[ProTimer](https://github.com/srdjankotarlic/protimer) by Srdjan Kotarlic, with
+thanks. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## 0.2.0
 

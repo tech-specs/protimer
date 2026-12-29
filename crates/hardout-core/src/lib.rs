@@ -4,6 +4,7 @@
 //! only as `std::time::Instant` parameters, which makes every timing behavior
 //! deterministic and unit-testable.
 
+pub mod alerts;
 pub mod command;
 pub mod crew;
 pub mod engine;

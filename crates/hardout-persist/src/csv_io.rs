@@ -1,5 +1,7 @@
-//! CSV rundown interchange. Producers live in Excel/Sheets; this is the
-//! bridge.
+//! Rundown interchange with spreadsheets: CSV files, and rows pasted straight
+//! from Excel or Google Sheets. Importing never applies anything itself: the
+//! operator previews the rows, with a note on every cell that was not
+//! understood, and then decides.
 //!
 //! Two shapes are accepted:
 //! - **With a header row** — columns are matched by NAME, in any order, so a
@@ -8,65 +10,106 @@
 //!   other known column.
 //!   Recognised: title/segment/name/item, presenter/speaker, duration/
 //!   length/planned, notes, start/time/scheduled, anchor/fixed/hard.
-//! - **Without a header** — the original positional order is assumed:
-//!   title, presenter, duration, notes.
+//! - **Without a header** — the positional order is title, presenter,
+//!   duration, notes; or title, duration, notes when the second column of the
+//!   first row is already a duration.
 //!
 //! Start times never go through duration parsing: `09:00` as a duration
 //! means nine minutes (MM:SS), so mixing the two would silently corrupt a
 //! rundown.
+//!
+//! Telling tabs, semicolons and commas apart outside quotes, and the
+//! title-duration-notes order, are adapted from `parseRundownCSV` in ProTimer
+//! by Srdjan Kotarlic (MIT, see THIRD_PARTY_NOTICES.md):
+//! <https://github.com/srdjankotarlic/protimer/blob/ce2daafa75589d20635a2c89bf0866a2952cdc52/controller.html#L2694-L2724>
 
 use crate::PersistError;
 use hardout_core::{Rundown, Segment, TimeOfDay};
+use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
+/// What a row gets when its duration cannot be read (always noted on the row).
+const FALLBACK_DURATION: Duration = Duration::from_secs(600);
+
+/// Longest believable segment. Anything above is a misread cell, not a plan.
+const MAX_DURATION_SECS: f64 = 48.0 * 3600.0;
+
 /// Parse a human duration field. Bare numbers are MINUTES (rundowns think in
 /// minutes). Accepted: `12`, `12:30` (MM:SS), `1:12:30` (H:MM:SS), `90s`,
-/// `12m`, `1h`, `1h30m`, `1h30m15s`.
+/// `12m`, `45 min`, `1h`, `1h30m`, `1 hr 30 mins`.
 pub fn parse_duration_field(raw: &str) -> Option<Duration> {
     let s = raw.trim().to_lowercase();
-    if s.is_empty() {
-        return None;
-    }
-    if s.contains(':') {
-        let parts: Vec<&str> = s.split(':').collect();
-        let nums: Option<Vec<u64>> = parts
-            .iter()
-            .map(|p| p.trim().parse::<f64>().ok().map(|v| v as u64))
-            .collect();
-        let nums = nums?;
-        return match nums.as_slice() {
-            [m, sec] => Some(Duration::from_secs(m * 60 + sec)),
-            [h, m, sec] => Some(Duration::from_secs(h * 3600 + m * 60 + sec)),
-            _ => None,
+    let secs = if s.contains(':') {
+        let parts: Vec<f64> = s
+            .split(':')
+            .map(|p| p.trim().parse().ok())
+            .collect::<Option<_>>()?;
+        if parts.iter().any(|v| *v < 0.0) {
+            return None;
+        }
+        match parts.as_slice() {
+            [m, sec] => m * 60.0 + sec,
+            [h, m, sec] => h * 3600.0 + m * 60.0 + sec,
+            _ => return None,
+        }
+    } else if s.chars().any(char::is_alphabetic) {
+        parse_unit_form(&s)?
+    } else {
+        s.parse::<f64>().ok()? * 60.0
+    };
+    (0.0..=MAX_DURATION_SECS)
+        .contains(&secs)
+        .then(|| Duration::from_secs(secs as u64))
+}
+
+/// `1h30m15s`, `90s`, `45 min`, in seconds.
+fn parse_unit_form(s: &str) -> Option<f64> {
+    let mut rest = s;
+    let mut total = 0.0;
+    while !rest.is_empty() {
+        let unit_at = rest.find(|c: char| c.is_alphabetic())?;
+        let (num, tail) = rest.split_at(unit_at);
+        let unit_len = tail
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(tail.len());
+        let (unit, tail) = tail.split_at(unit_len);
+        let scale = match unit {
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+            _ => return None,
         };
+        total += num.trim().parse::<f64>().ok()? * scale;
+        rest = tail.trim_start_matches(['.', ' ']);
     }
-    if s.chars().any(|c| c.is_alphabetic()) {
-        // Unit suffix form: 1h30m15s / 90s / 12m
-        let mut total: u64 = 0;
-        let mut num = String::new();
-        for c in s.chars() {
-            if c.is_ascii_digit() || c == '.' {
-                num.push(c);
-            } else if !c.is_whitespace() {
-                let v: f64 = num.parse().ok()?;
-                num.clear();
-                total += match c {
-                    'h' => (v * 3600.0) as u64,
-                    'm' => (v * 60.0) as u64,
-                    's' => v as u64,
-                    _ => return None,
-                };
-            }
-        }
-        if !num.is_empty() {
-            return None; // trailing number without a unit
-        }
-        return Some(Duration::from_secs(total));
+    Some(total)
+}
+
+/// Parse a start-time cell: everything [`TimeOfDay::parse`] accepts, plus the
+/// forms a spreadsheet displays by default (`9:00:00`, `9:00 AM`).
+fn parse_start_field(raw: &str) -> Option<TimeOfDay> {
+    let s = raw.trim().to_lowercase();
+    let (s, half_day) = if let Some(s) = s.strip_suffix("am") {
+        (s.trim_end(), Some(0))
+    } else if let Some(s) = s.strip_suffix("pm") {
+        (s.trim_end(), Some(12 * 60))
+    } else {
+        (s.as_str(), None)
+    };
+    // Seconds say nothing a rundown needs: 9:00:00 is 9:00.
+    let hm = match s.match_indices(':').nth(1) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    };
+    let time = TimeOfDay::parse(hm)?;
+    match half_day {
+        None => Some(time),
+        // 12 AM is midnight and 12 PM is noon.
+        Some(offset) => (60..13 * 60)
+            .contains(&time.minutes())
+            .then(|| TimeOfDay::from_minutes(time.minutes() % (12 * 60) + offset)),
     }
-    // Bare number: minutes.
-    let mins: f64 = s.parse().ok()?;
-    Some(Duration::from_secs((mins * 60.0) as u64))
 }
 
 pub fn format_duration(d: Duration) -> String {
@@ -79,7 +122,7 @@ pub fn format_duration(d: Duration) -> String {
     }
 }
 
-/// Which column holds what, resolved from a header row.
+/// Which column holds what.
 #[derive(Debug, Default, Clone, Copy)]
 struct Columns {
     title: Option<usize>,
@@ -91,14 +134,23 @@ struct Columns {
 }
 
 impl Columns {
-    /// Positional fallback: the layout this importer accepted before header
-    /// mapping existed, so headerless files keep working byte-for-byte.
-    fn positional() -> Self {
+    /// No header: go by position, told by where the first row's duration is.
+    fn positional(first: &[String]) -> Self {
+        let is_duration = |i: usize| {
+            first
+                .get(i)
+                .is_some_and(|cell| parse_duration_field(cell).is_some())
+        };
+        let (presenter, duration, notes) = if is_duration(1) && !is_duration(2) {
+            (None, 1, 2)
+        } else {
+            (Some(1), 2, 3)
+        };
         Self {
             title: Some(0),
-            presenter: Some(1),
-            duration: Some(2),
-            notes: Some(3),
+            presenter,
+            duration: Some(duration),
+            notes: Some(notes),
             start: None,
             anchor: None,
         }
@@ -142,49 +194,127 @@ fn parse_bool_field(raw: &str) -> bool {
     )
 }
 
-pub fn import_csv(path: &Path) -> Result<Rundown, PersistError> {
-    let raw = std::fs::read(path)?;
-    // Strip a UTF-8 BOM (Excel loves to add one).
-    let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw).to_vec();
+/// One spreadsheet row, ready to preview.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportedRow {
+    pub segment: Segment,
+    /// Cells that could not be used as written, and what was done instead.
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RundownImport {
+    pub rows: Vec<ImportedRow>,
+    /// Rows that could not become a segment, with the reason.
+    pub skipped: Vec<String>,
+}
+
+pub fn import_csv(path: &Path) -> Result<RundownImport, PersistError> {
+    let text = String::from_utf8(std::fs::read(path)?).map_err(|_| {
+        PersistError::Invalid(
+            "This file is not UTF-8 text. In Excel, save it as \"CSV UTF-8\" and import that."
+                .into(),
+        )
+    })?;
+    parse_rundown_text(&text)
+}
+
+/// Read rundown rows from CSV text or cells copied out of a spreadsheet.
+pub fn parse_rundown_text(text: &str) -> Result<RundownImport, PersistError> {
+    // Strip a byte-order mark (Excel loves to add one).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
-        .from_reader(raw.as_slice());
+        .delimiter(detect_delimiter(text))
+        .from_reader(text.as_bytes());
 
-    let mut segments = Vec::new();
-    let mut first = true;
-    let mut cols = Columns::positional();
+    let mut out = RundownImport::default();
+    let mut cols: Option<Columns> = None;
     for record in reader.records() {
         let record = record?;
-        let fields: Vec<String> = record.iter().map(|f| f.to_string()).collect();
-        if first {
-            first = false;
-            if let Some(mapped) = Columns::from_header(&fields) {
-                cols = mapped;
-                continue;
-            }
-        }
-        let cell = |idx: Option<usize>| -> &str {
-            idx.and_then(|i| fields.get(i))
-                .map(|s| s.trim())
-                .unwrap_or("")
-        };
-        let title = cell(cols.title);
-        if title.is_empty() {
+        let fields: Vec<String> = record.iter().map(|f| f.trim().to_string()).collect();
+        if fields.iter().all(String::is_empty) {
             continue;
         }
-        let duration =
-            parse_duration_field(cell(cols.duration)).unwrap_or(Duration::from_secs(600));
+        let cols = match cols {
+            Some(cols) => cols,
+            None => {
+                if let Some(mapped) = Columns::from_header(&fields) {
+                    cols = Some(mapped);
+                    continue;
+                }
+                *cols.insert(Columns::positional(&fields))
+            }
+        };
+        let cell = |idx: Option<usize>| idx.and_then(|i| fields.get(i)).map_or("", String::as_str);
+        let title = cell(cols.title);
+        if title.is_empty() {
+            let line = record.position().map_or(0, |p| p.line());
+            out.skipped.push(format!("Line {line} has no title."));
+            continue;
+        }
+
+        let mut problems = Vec::new();
+        let raw = cell(cols.duration);
+        let duration = parse_duration_field(raw).unwrap_or_else(|| {
+            let fallback = format_duration(FALLBACK_DURATION);
+            problems.push(if raw.is_empty() {
+                format!("No duration, so {fallback} was used.")
+            } else {
+                format!("Duration \"{raw}\" was not understood, so {fallback} was used.")
+            });
+            FALLBACK_DURATION
+        });
         let mut seg = Segment::new(title, duration);
         seg.presenter = cell(cols.presenter).to_string();
         seg.notes = cell(cols.notes).to_string();
-        // Times use TimeOfDay only — never the duration parser (see the
-        // module note: "09:00" as a duration is nine minutes).
-        seg.scheduled_start = TimeOfDay::parse(cell(cols.start));
-        seg.anchor = seg.scheduled_start.is_some() && parse_bool_field(cell(cols.anchor));
-        segments.push(seg);
+        // Never the duration parser (see the module note: "09:00" as a
+        // duration is nine minutes).
+        let raw = cell(cols.start);
+        seg.scheduled_start = parse_start_field(raw);
+        if seg.scheduled_start.is_none() && !raw.is_empty() {
+            problems.push(format!(
+                "Start \"{raw}\" was not understood, so it was left out."
+            ));
+        }
+        if parse_bool_field(cell(cols.anchor)) {
+            seg.anchor = seg.scheduled_start.is_some();
+            if !seg.anchor {
+                problems.push("A hard anchor needs a start time, so it was not anchored.".into());
+            }
+        }
+        out.rows.push(ImportedRow {
+            segment: seg,
+            problems,
+        });
     }
-    Ok(Rundown { segments })
+    Ok(out)
+}
+
+/// The separator used by the first line that has one outside quotes. Pasted
+/// cells are tab-separated; Excel writes `;` where `,` is the decimal mark.
+fn detect_delimiter(text: &str) -> u8 {
+    for line in text.lines() {
+        let (mut tabs, mut semicolons, mut commas) = (0, 0, 0);
+        let mut quoted = false;
+        for c in line.chars() {
+            match c {
+                '"' => quoted = !quoted,
+                '\t' if !quoted => tabs += 1,
+                ';' if !quoted => semicolons += 1,
+                ',' if !quoted => commas += 1,
+                _ => {}
+            }
+        }
+        if tabs > 0 {
+            return b'\t';
+        }
+        if semicolons + commas > 0 {
+            return if semicolons > commas { b';' } else { b',' };
+        }
+    }
+    b','
 }
 
 pub fn export_csv(path: &Path, rundown: &Rundown) -> Result<(), PersistError> {
@@ -213,6 +343,17 @@ pub fn export_csv(path: &Path, rundown: &Rundown) -> Result<(), PersistError> {
 mod tests {
     use super::*;
 
+    /// Import a file and keep just the segments.
+    fn read(path: &Path) -> Rundown {
+        let segments = import_csv(path)
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|row| row.segment)
+            .collect();
+        Rundown { segments }
+    }
+
     #[test]
     fn duration_forms() {
         let cases = [
@@ -226,6 +367,11 @@ mod tests {
             ("1h30m15s", 3600 + 1800 + 15),
             (" 5 ", 300),
             ("2.5", 150),
+            ("45 min", 45 * 60),
+            ("1 hr 30 mins", 5400),
+            ("5 min.", 300),
+            ("05:00.0", 300),
+            ("0", 0),
         ];
         for (raw, want) in cases {
             assert_eq!(
@@ -235,7 +381,19 @@ mod tests {
             );
         }
         assert_eq!(parse_duration_field(""), None);
-        assert_eq!(parse_duration_field("abc"), None);
+        for bad in [
+            "abc",
+            "-5",
+            "-5:00",
+            "5:00 PM",
+            "min",
+            "5 parsecs",
+            "1:2:3:4",
+            "99999999999999999999:00",
+            "nan",
+        ] {
+            assert_eq!(parse_duration_field(bad), None, "parsing {bad:?}");
+        }
     }
 
     #[test]
@@ -250,7 +408,7 @@ mod tests {
             Panel,,30:00,\"Three guests, one mod\",Main\r\n";
         std::fs::write(&path, data).unwrap();
 
-        let rundown = import_csv(&path).unwrap();
+        let rundown = read(&path);
         assert_eq!(rundown.segments.len(), 3);
         assert_eq!(rundown.segments[0].title, "Welcome, Opening");
         assert_eq!(rundown.segments[0].presenter, "Alex Chen");
@@ -272,7 +430,7 @@ mod tests {
             12:00,Lunch,,60,yes,hard stop\n";
         std::fs::write(&path, data).unwrap();
 
-        let r = import_csv(&path).unwrap();
+        let r = read(&path);
         assert_eq!(r.segments.len(), 3);
         // "09:00" in the start column is 9am, NOT the nine minutes the
         // duration parser would read it as.
@@ -290,7 +448,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("loose.csv");
         std::fs::write(&path, "Title,Duration,Anchor\nFloater,15,yes\n").unwrap();
-        let r = import_csv(&path).unwrap();
+        let r = read(&path);
         // Anchoring means "start at this clock time"; with no time it is
         // meaningless, so it must not survive import.
         assert_eq!(r.segments[0].scheduled_start, None);
@@ -302,7 +460,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.csv");
         std::fs::write(&path, "Welcome,Alex,5:00,mic check\n").unwrap();
-        let r = import_csv(&path).unwrap();
+        let r = read(&path);
         assert_eq!(r.segments[0].title, "Welcome");
         assert_eq!(r.segments[0].presenter, "Alex");
         assert_eq!(r.segments[0].planned, Duration::from_secs(300));
@@ -324,7 +482,7 @@ mod tests {
             .push(Segment::new("Close", Duration::from_secs(90)));
 
         export_csv(&path, &rundown).unwrap();
-        let back = import_csv(&path).unwrap();
+        let back = read(&path);
         assert_eq!(back.segments.len(), 2);
         assert_eq!(back.segments[0].planned, Duration::from_secs(3725));
         assert_eq!(back.segments[0].notes, "note, with comma");
@@ -350,7 +508,7 @@ mod tests {
             .push(Segment::new("Open floor", Duration::from_secs(900)));
 
         export_csv(&path, &rundown).unwrap();
-        let back = import_csv(&path).unwrap();
+        let back = read(&path);
         assert_eq!(back.segments.len(), 3);
         assert_eq!(back.segments[0].scheduled_start.unwrap().minutes(), 9 * 60);
         assert!(!back.segments[0].anchor);
@@ -373,7 +531,101 @@ mod tests {
             .segments
             .push(Segment::new("Last set", Duration::from_secs(1800)).at(late));
         export_csv(&path, &rundown).unwrap();
-        let back = import_csv(&path).unwrap();
+        let back = read(&path);
         assert_eq!(back.segments[0].scheduled_start, Some(late));
+    }
+
+    fn paste(text: &str) -> RundownImport {
+        parse_rundown_text(text).unwrap()
+    }
+
+    #[test]
+    fn cells_pasted_from_a_spreadsheet() {
+        let import = paste(
+            "Start\tTitle\tPresenter\tDuration\tAnchor\n\
+             9:00:00 AM\tWelcome, all\tAlex\t10 min\t\n\
+             \t\t\t\t\n\
+             1:30 PM\t\"Two\nlines\"\t\t1:00:00\tx\n",
+        );
+        assert!(import.skipped.is_empty());
+        let [a, b] = import.rows.as_slice() else {
+            panic!("{import:?}")
+        };
+        assert_eq!(a.segment.title, "Welcome, all");
+        assert_eq!(a.segment.planned, Duration::from_secs(600));
+        assert_eq!(a.segment.scheduled_start, TimeOfDay::parse("9:00"));
+        assert_eq!(b.segment.title, "Two\nlines");
+        assert_eq!(b.segment.scheduled_start, TimeOfDay::parse("13:30"));
+        assert!(b.segment.anchor);
+        assert!(a.problems.is_empty() && b.problems.is_empty());
+    }
+
+    #[test]
+    fn the_separator_is_told_by_what_is_outside_quotes() {
+        assert_eq!(detect_delimiter("\"a,b,c\";5;x"), b';');
+        assert_eq!(detect_delimiter("Hello, all\t5"), b'\t');
+        assert_eq!(detect_delimiter("My show\n\na;b,c;d"), b';');
+        assert_eq!(detect_delimiter("a,b;c"), b',');
+        assert_eq!(detect_delimiter("just a title"), b',');
+    }
+
+    #[test]
+    fn a_headerless_row_may_put_the_duration_second() {
+        let import = paste("Welcome\t5:00\tmic check\nKeynote\t45\t\n");
+        assert_eq!(import.rows[0].segment.planned, Duration::from_secs(300));
+        assert_eq!(import.rows[0].segment.notes, "mic check");
+        assert_eq!(import.rows[0].segment.presenter, "");
+        assert_eq!(import.rows[1].segment.planned, Duration::from_secs(2700));
+    }
+
+    #[test]
+    fn nothing_is_guessed_silently() {
+        let import = paste(
+            "Title,Duration,Start,Anchor\n\
+             Panel,soon,later,\n\
+             Lunch,,,yes\n\
+             ,15,,\n",
+        );
+        assert_eq!(
+            import.rows[0].problems,
+            [
+                "Duration \"soon\" was not understood, so 10:00 was used.",
+                "Start \"later\" was not understood, so it was left out.",
+            ]
+        );
+        assert_eq!(
+            import.rows[1].problems,
+            [
+                "No duration, so 10:00 was used.",
+                "A hard anchor needs a start time, so it was not anchored.",
+            ]
+        );
+        assert_eq!(import.skipped, ["Line 4 has no title."]);
+    }
+
+    #[test]
+    fn start_cells_accept_what_spreadsheets_display() {
+        for (raw, want) in [
+            ("9:00 AM", "09:00"),
+            ("12:15 am", "00:15"),
+            ("12:00 PM", "12:00"),
+            ("1:05pm", "13:05"),
+            ("09:30:00", "09:30"),
+            ("26:30", "26:30"),
+        ] {
+            assert_eq!(parse_start_field(raw), TimeOfDay::parse(want), "{raw:?}");
+        }
+        for bad in ["", "13:00 PM", "0:30 AM", "noon", "9 AM", "am"] {
+            assert_eq!(parse_start_field(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_in_another_encoding_says_how_to_fix_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("latin1.csv");
+        std::fs::write(&path, b"Caf\xe9,5\n").unwrap();
+        let err = import_csv(&path).unwrap_err().to_string();
+        assert!(err.contains("CSV UTF-8"), "{err}");
     }
 }

@@ -65,6 +65,9 @@ pub struct Settings {
     pub message_presets: Vec<MessagePreset>,
     #[serde(default)]
     pub schedule_policy: SchedulePolicy,
+    /// Ring a bell on the operator's computer when a segment's time runs out.
+    #[serde(default)]
+    pub time_up_bell: bool,
 }
 
 fn default_true() -> bool {
@@ -79,6 +82,7 @@ impl Default for Settings {
             trt_mode: TrtMode::default(),
             message_presets: default_presets(),
             schedule_policy: SchedulePolicy::default(),
+            time_up_bell: false,
         }
     }
 }

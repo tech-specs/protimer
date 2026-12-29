@@ -41,6 +41,9 @@
     "shortDescription": "Professional speaker timer for live events",
     "longDescription": "Rundown-driven speaker timer for professional event production: count-down/count-up with color thresholds, TRT and schedule diff, operator messaging, and multi-monitor confidence displays. Fully offline; optional closed-LAN remote control and OSC (Bitfocus Companion friendly).",
     "licenseFile": "../../LICENSE",
+    "resources": {
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

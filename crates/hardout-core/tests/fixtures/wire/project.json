@@ -46,7 +46,8 @@
         "auto_clear_ms": null
       }
     ],
-    "schedule_policy": "flexible_rundown"
+    "schedule_policy": "flexible_rundown",
+    "time_up_bell": false
   },
   "rundown": {
     "segments": [

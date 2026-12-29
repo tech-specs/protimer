@@ -8,7 +8,7 @@ import type {
   Command,
   ConfigView,
   MonitorInfo,
-  Rundown,
+  RundownImport,
   SegmentRun,
   StateSnapshot,
 } from "./types";
@@ -98,7 +98,10 @@ export const displayEscape = (windowId: string) =>
 
 export const saveProject = (path: string) => invoke<void>("save_project", { path });
 export const loadProject = (path: string) => invoke<void>("load_project_file", { path });
-export const importCsv = (path: string) => invoke<Rundown>("import_csv_file", { path });
+export const readCsvFile = (path: string) =>
+  invoke<RundownImport>("read_csv_file", { path });
+export const readPastedRundown = (text: string) =>
+  invoke<RundownImport>("read_pasted_rundown", { text });
 export const exportCsv = (path: string) => invoke<void>("export_csv_file", { path });
 export const uploadLogo = (path: string) => invoke<string>("upload_logo", { path });
 export const checkRecovery = () =>

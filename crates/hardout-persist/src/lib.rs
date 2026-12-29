@@ -13,7 +13,9 @@ pub use autosave::{
     RecoveryData,
 };
 pub use container::{load_project, save_project, ProjectBundle};
-pub use csv_io::{export_csv, import_csv, parse_duration_field};
+pub use csv_io::{
+    export_csv, import_csv, parse_duration_field, parse_rundown_text, ImportedRow, RundownImport,
+};
 
 /// Binary assets (logos) keyed by asset id (their container filename).
 pub type Assets = BTreeMap<String, Vec<u8>>;

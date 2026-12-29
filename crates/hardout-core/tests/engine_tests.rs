@@ -1163,3 +1163,99 @@ fn crash_recovery_keeps_the_anchor_baseline() {
     restored.restore_runtime(&rs, Duration::ZERO);
     assert_eq!(restored.diff_ms(c.now()), 0);
 }
+
+#[test]
+fn time_up_counts_once_per_run_out() {
+    let (mut e, mut c) = engine();
+    let time_up = |events: Vec<Event>| events.contains(&Event::TimeUp);
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(599));
+    assert!(!time_up(e.tick(c.now())));
+    c.advance(secs(1));
+    assert!(time_up(e.tick(c.now())));
+    c.advance(secs(1));
+    assert!(!time_up(e.tick(c.now())));
+    assert_eq!(e.snapshot(c.now(), 0).time_up_seq, 1);
+
+    // One more minute for the speaker earns one more ring.
+    e.apply(Command::AdjustTimer { delta_ms: 60_000 }, c.now());
+    c.advance(secs(60));
+    assert!(time_up(e.tick(c.now())));
+
+    // Taking away more time than is left rings straight away.
+    e.apply(Command::NextCue, c.now());
+    let ev = e.apply(
+        Command::AdjustTimer {
+            delta_ms: -1_200_000,
+        },
+        c.now(),
+    );
+    assert!(time_up(ev));
+    assert_eq!(e.snapshot(c.now(), 0).time_up_seq, 3);
+}
+
+#[test]
+fn moving_to_a_zero_length_segment_does_not_ring() {
+    let mut p = project_3seg();
+    p.rundown.segments[1].planned = Duration::ZERO;
+    let mut e = Engine::new(p);
+    let mut c = Clock::new();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(5));
+    e.tick(c.now());
+    let ev = e.apply(Command::NextCue, c.now());
+    assert!(!ev.contains(&Event::TimeUp));
+    c.advance(secs(5));
+    assert!(!e.tick(c.now()).contains(&Event::TimeUp));
+}
+
+#[test]
+fn a_recovered_overtime_segment_does_not_ring() {
+    let (mut e, mut c) = engine();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(601));
+    e.tick(c.now());
+    let saved = e.export_runtime(c.now(), 0);
+
+    let mut back = Engine::new(e.project().clone());
+    back.restore_runtime(&saved, Duration::ZERO);
+    back.tick(c.now());
+    let ev = back.apply(Command::StartTimer, c.now());
+    assert!(!ev.contains(&Event::TimeUp));
+    c.advance(secs(1));
+    assert!(!back.tick(c.now()).contains(&Event::TimeUp));
+}
+
+#[test]
+fn the_bell_can_be_silenced_while_show_mode_is_armed() {
+    let (mut e, c) = engine();
+    e.apply(Command::SetTimeUpBell { on: true }, c.now());
+    let armed = Command::SetShowMode {
+        mode: ShowMode::Show,
+    };
+    e.apply(armed, c.now());
+    e.apply(Command::SetTimeUpBell { on: false }, c.now());
+    assert!(!e.project().settings.time_up_bell);
+}
+
+#[test]
+fn appending_segments_leaves_the_live_one_running() {
+    let (mut e, mut c) = engine();
+    e.apply(Command::StartTimer, c.now());
+    c.advance(secs(5));
+    let append = || Command::AppendSegments {
+        segments: vec![Segment::new("Raffle", secs(60))],
+    };
+    e.apply(append(), c.now());
+    let snap = e.snapshot(c.now(), 0);
+    assert_eq!((snap.cue.index, snap.cue.total), (Some(0), 4));
+    assert_eq!(snap.timer.elapsed_ms, 5_000);
+    assert_eq!(snap.rundown_rev, 1);
+
+    let armed = Command::SetShowMode {
+        mode: ShowMode::Show,
+    };
+    e.apply(armed, c.now());
+    let ev = e.apply(append(), c.now());
+    assert!(matches!(ev[0], Event::CommandRejected { .. }));
+}

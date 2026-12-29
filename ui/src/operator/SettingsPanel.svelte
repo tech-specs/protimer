@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dispatch, uploadLogo } from "../lib/ipc";
   import { parseDuration, fmtDuration } from "../lib/format";
+  import { ringBell } from "./bell";
   import type { ConfigView } from "../lib/types";
   import { open } from "@tauri-apps/plugin-dialog";
 
@@ -57,6 +58,19 @@
       />
       Auto-start on Next
     </label>
+  </div>
+
+  <div class="row">
+    <label class="row" title="Plays on this computer, not on the stage displays">
+      <input
+        type="checkbox"
+        checked={config.settings.time_up_bell}
+        onchange={(e) =>
+          dispatch({ type: "set_time_up_bell", on: e.currentTarget.checked })}
+      />
+      Bell when time is up
+    </label>
+    <button onclick={ringBell}>Test</button>
   </div>
 
   <div class="row">

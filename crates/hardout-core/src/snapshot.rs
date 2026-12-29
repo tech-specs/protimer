@@ -94,6 +94,10 @@ pub struct StateSnapshot {
     pub blackout: bool,
     /// Increments on FlashDisplays; clients animate on change.
     pub flash_seq: u64,
+    /// Increments when the live segment's time runs out, bell on or off;
+    /// the operator window rings on change.
+    #[serde(default)]
+    pub time_up_seq: u64,
     /// Bumps signal clients to refetch config (layouts/theme are pulled,
     /// not pushed at 10 Hz).
     pub theme_rev: u32,

@@ -7,7 +7,7 @@ use crate::windows::MonitorInfo;
 use hardout_core::{
     Command, CommandSource, Layout, ProjectMeta, Rundown, Settings, StateSnapshot, Theme,
 };
-use hardout_persist::ProjectBundle;
+use hardout_persist::{ProjectBundle, RundownImport};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -259,29 +259,19 @@ pub fn load_project_file(window: tauri::WebviewWindow, app: AppHandle, path: Pat
     Ok(())
 }
 
+/// Read a CSV file for the import preview. Nothing changes until the operator
+/// accepts it, which arrives as an ordinary rundown command.
 #[tauri::command]
-pub fn import_csv_file(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-    path: PathBuf,
-) -> CmdResult<Rundown> {
+pub fn read_csv_file(window: tauri::WebviewWindow, path: PathBuf) -> CmdResult<RundownImport> {
     require_control_window(&window)?;
-    if crate::state::relock(&app.state::<AppState>().engine).show_mode()
-        == hardout_core::ShowMode::Show
-    {
-        return Err(
-            "rundown import blocked while Show Mode is armed — exit Show Mode first".into(),
-        );
-    }
-    let rundown = hardout_persist::import_csv(&path).map_err(err)?;
-    dispatch_command(
-        &app,
-        Command::SetRundown {
-            rundown: rundown.clone(),
-        },
-        CommandSource::OperatorUi,
-    );
-    Ok(rundown)
+    hardout_persist::import_csv(&path).map_err(err)
+}
+
+/// As [`read_csv_file`], for cells pasted from a spreadsheet.
+#[tauri::command]
+pub fn read_pasted_rundown(window: tauri::WebviewWindow, text: String) -> CmdResult<RundownImport> {
+    require_control_window(&window)?;
+    hardout_persist::parse_rundown_text(&text).map_err(err)
 }
 
 #[tauri::command]

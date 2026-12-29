@@ -60,6 +60,7 @@ fn command_variants() {
         ),
         ("cmd_clear_message", Command::ClearMessage),
         ("cmd_blackout", Command::Blackout { on: true }),
+        ("cmd_set_time_up_bell", Command::SetTimeUpBell { on: true }),
         (
             "cmd_assign_layout",
             Command::AssignLayout {

@@ -7,18 +7,20 @@
     exportCsv,
     getConfig,
     getSnapshot,
-    importCsv,
     loadProject,
     onAutosaveHealth,
     onShowLog,
     onSnapshot,
+    readCsvFile,
+    readPastedRundown,
     runShowPreflight,
     saveProject,
     type AutosaveHealth,
     type PreflightReport,
   } from "../lib/ipc";
   import { fmtClock, fmtTimer } from "../lib/format";
-  import type { ConfigView, StateSnapshot } from "../lib/types";
+  import type { ConfigView, RundownImport, StateSnapshot } from "../lib/types";
+  import { ringBell } from "./bell";
   import { resolveKey } from "./keymap";
   import RundownPanel from "./RundownPanel.svelte";
   import TransportPanel from "./TransportPanel.svelte";
@@ -26,6 +28,7 @@
   import OutputsPanel from "./OutputsPanel.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import LanPanel from "./LanPanel.svelte";
+  import ImportDialog from "./ImportDialog.svelte";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { invoke } from "@tauri-apps/api/core";
 
@@ -45,6 +48,8 @@
   let messageInput: HTMLInputElement | null = $state(null);
   // Last operation the backend refused (save, open, import, open output…).
   let failure: string | null = $state(null);
+  // Open import dialog; `result` is null until there is something to preview.
+  let importing: { result: RundownImport | null } | null = $state(null);
   let lastRevs = "";
 
   async function refetchConfig() {
@@ -59,7 +64,10 @@
     })();
     const unsubs = [
       onSnapshot((snap) => {
+        // A run-out seen on the first snapshot is old news, not a cue to ring.
+        const timeUp = snapshot !== null && snap.time_up_seq > snapshot.time_up_seq;
         snapshot = snap;
+        if (timeUp && config?.settings.time_up_bell) void ringBell();
         // doc_rev covers settings changes that bump neither theme nor
         // layout revs (schedule policy, auto-start, presets…).
         const revs = `${snap.theme_rev}:${snap.layout_rev}:${snap.doc_rev}`;
@@ -76,6 +84,7 @@
       }),
     ];
     window.addEventListener("keydown", onKey);
+    window.addEventListener("paste", onPaste);
     // Every panel awaits backend calls that can reject. One handler here means
     // none of them can fail without the operator being told.
     const onRejection = (e: PromiseRejectionEvent) => {
@@ -85,11 +94,18 @@
     return () => {
       unsubs.forEach((p) => p.then((un) => un()));
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("paste", onPaste);
       window.removeEventListener("unhandledrejection", onRejection);
     };
   });
 
   function onKey(e: KeyboardEvent) {
+    // While importing, keys belong to the dialog: Space must press its
+    // buttons, not start the show timer behind it.
+    if (importing) {
+      if (e.key === "Escape") importing = null;
+      return;
+    }
     const resolved = resolveKey(e);
     if (!resolved) return;
     e.preventDefault();
@@ -181,13 +197,25 @@
     await refetchConfig();
   }
 
+  // Cells copied from a spreadsheet are tab-separated: pasting them anywhere
+  // but a text field opens the import preview.
+  async function onPaste(e: ClipboardEvent) {
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return;
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (importing || !text.includes("\t")) return;
+    e.preventDefault();
+    importing = { result: await readPastedRundown(text) };
+  }
+
   async function doImportCsv() {
     const path = await open({
       multiple: false,
       filters: [{ name: "CSV", extensions: ["csv"] }],
     });
     if (typeof path !== "string") return;
-    await importCsv(path);
+    importing = { result: await readCsvFile(path) };
+    failure = null;
   }
 
   // Arming Show Mode runs the deterministic preflight first (review §19):
@@ -237,6 +265,10 @@
         <button onclick={doSave}>Save</button>
         <button onclick={doSaveAs}>Save As…</button>
         <button onclick={doImportCsv} disabled={snapshot.show_mode === "show"}>Import CSV…</button>
+        <button
+          onclick={() => (importing = { result: null })}
+          disabled={snapshot.show_mode === "show"}>Paste rundown…</button
+        >
         <button onclick={doExportCsv}>Export CSV…</button>
         <button onclick={() => invoke("open_editor")}>Layout Editor</button>
       </div>
@@ -284,6 +316,14 @@
       </div>
     </main>
   </div>
+
+  {#if importing}
+    <ImportDialog
+      bind:result={importing.result}
+      {snapshot}
+      onclose={() => (importing = null)}
+    />
+  {/if}
 
   {#if recovery}
     <div class="modal-backdrop">

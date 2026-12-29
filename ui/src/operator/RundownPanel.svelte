@@ -233,7 +233,7 @@
       </div>
     {/each}
     {#if segments.length === 0}
-      <div class="muted empty">No segments yet — add one below or import a CSV.</div>
+      <div class="muted empty">No segments yet. Add one below, import a CSV, or paste rows from a spreadsheet.</div>
     {/if}
   </div>
 

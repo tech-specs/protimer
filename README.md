@@ -45,15 +45,17 @@ is a show tool, not an Electron app). See
 ## Features
 
 - **Rundown / cue list** — segments with title, presenter, allotted time and
-  notes; next/prev/jump; auto-start on advance; CSV import/export tolerant of
-  real-world producer spreadsheets (columns matched by header name, BOM, CRLF,
-  quoted commas, `45`, `5:00`, `1h30m` durations)
+  notes; next/prev/jump; auto-start on advance; CSV import/export, or paste
+  rows straight from Excel or Google Sheets. Tolerant of real-world producer
+  spreadsheets (columns matched by header name, `45`, `5:00`, `1h30m`,
+  `9:00 AM`), with a preview that points out anything it could not read
 - **Time-of-day scheduling** — optional scheduled start per segment, and hard
   anchors for the times a show must hit; starts past midnight are written as
   `26:30`
 - **Speaker timer** — green/amber/red thresholds (per-show default and
   per-segment override), negative counting + flash in overtime, live ±time
-  adjustments that extend remaining without corrupting the schedule math
+  adjustments that extend remaining without corrupting the schedule math, and
+  an optional bell on the operator's computer when time is up
 - **TRT & schedule diff** — total run time counting up or down from a target;
   schedule diff (`+behind / −ahead`) with explicit **Flexible rundown**
   (default) vs **Fixed schedule** policy for skips/jumps; under-runs banked
@@ -149,3 +151,10 @@ the TypeScript mirrors. Regenerate after intentional changes with
 
 If you see rendering flicker on fullscreen outputs with certain GPU drivers,
 launch with `WEBKIT_DISABLE_COMPOSITING_MODE=1` as a troubleshooting flag.
+
+## Credits
+
+The end-of-time bell and spreadsheet paste are adapted from
+[ProTimer](https://github.com/srdjankotarlic/protimer) by Srdjan Kotarlic
+(MIT). The full list and license text are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

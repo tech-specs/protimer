@@ -60,6 +60,8 @@ export interface StateSnapshot {
   message: MessageView | null;
   blackout: boolean;
   flash_seq: number;
+  /// Bumps when the live segment's time runs out, bell on or off.
+  time_up_seq: number;
   theme_rev: number;
   layout_rev: number;
   /// Bumps when rundown content changes — refetch the segment list then.
@@ -150,6 +152,7 @@ export interface Settings {
   trt_mode: TrtMode;
   message_presets: MessagePreset[];
   schedule_policy: SchedulePolicy;
+  time_up_bell: boolean;
 }
 
 export interface MonitorRef {
@@ -261,10 +264,12 @@ export type Command =
   | { type: "remove_segment"; id: string }
   | { type: "move_segment"; id: string; to: number }
   | { type: "set_rundown"; rundown: Rundown }
+  | { type: "append_segments"; segments: Segment[] }
   | { type: "set_theme"; theme: Theme }
   | { type: "set_default_thresholds"; thresholds: Thresholds }
   | { type: "set_auto_start"; on: boolean }
   | { type: "set_schedule_policy"; policy: SchedulePolicy }
+  | { type: "set_time_up_bell"; on: boolean }
   | { type: "set_show_mode"; mode: ShowMode }
   | { type: "upsert_layout"; layout: Layout }
   | { type: "publish_layout"; id: string }
@@ -284,6 +289,12 @@ export interface MonitorInfo {
   scale: number;
   is_primary: boolean;
   in_use_by: string | null;
+}
+
+/// Spreadsheet rows read for the import preview; nothing is applied yet.
+export interface RundownImport {
+  rows: { segment: Segment; problems: string[] }[];
+  skipped: string[];
 }
 
 export interface ConfigView {

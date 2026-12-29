@@ -85,6 +85,10 @@ pub enum Command {
     SetRundown {
         rundown: Rundown,
     },
+    /// Add imported segments after the existing ones, leaving the live one be.
+    AppendSegments {
+        segments: Vec<Segment>,
+    },
 
     // Configuration
     SetTheme {
@@ -98,6 +102,10 @@ pub enum Command {
     },
     SetSchedulePolicy {
         policy: SchedulePolicy,
+    },
+    /// Allowed in Show Mode: a bell nobody wanted must be easy to silence.
+    SetTimeUpBell {
+        on: bool,
     },
     /// Arm/disarm Show Mode (session authority; not part of the project doc).
     SetShowMode {
@@ -168,10 +176,12 @@ impl Command {
             | RemoveSegment { .. }
             | MoveSegment { .. }
             | SetRundown { .. }
+            | AppendSegments { .. }
             | SetTheme { .. }
             | SetDefaultThresholds { .. }
             | SetAutoStart { .. }
             | SetSchedulePolicy { .. }
+            | SetTimeUpBell { .. }
             | UpsertLayout { .. }
             | PublishLayout { .. }
             | DiscardLayoutDraft { .. }

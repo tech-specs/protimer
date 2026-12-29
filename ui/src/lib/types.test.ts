@@ -33,6 +33,7 @@ describe("wire contract", () => {
     expect(snap.cue.next?.title).toBe("Q&A");
     expect(snap.message?.text).toBe("SMILE");
     expect(typeof snap.flash_seq).toBe("number");
+    expect(typeof snap.time_up_seq).toBe("number");
     expect(typeof snap.rundown_rev).toBe("number");
     expect(typeof snap.doc_rev).toBe("number");
     expect(["setup", "show"]).toContain(snap.show_mode);
@@ -89,6 +90,7 @@ describe("wire contract", () => {
     expect(project.schema).toBe(1);
     expect(project.settings.auto_start_on_advance).toBe(true);
     expect(project.settings.schedule_policy).toBe("flexible_rundown");
+    expect(project.settings.time_up_bell).toBe(false);
     expect(project.outputs[0].window_id).toBe("display-1");
     expect(project.rundown.segments[0].planned).toBe(600000);
   });

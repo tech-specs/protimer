@@ -9,6 +9,8 @@ pub enum Event {
     TimerStarted,
     TimerPaused,
     TimerReset,
+    /// The live segment's time ran out while its timer was running.
+    TimeUp,
     TimerAdjusted {
         delta_ms: i64,
     },
