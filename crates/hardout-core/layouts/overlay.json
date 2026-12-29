@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "builtin.overlay",
+  "name": "Stream Overlay — Corner Timer",
+  "canvas": { "w": 1920, "h": 1080 },
+  "components": [
+    {
+      "id": "timer",
+      "kind": "speaker_timer",
+      "rect": { "x": 1340, "y": 900, "w": 520, "h": 130 },
+      "style": { "color": "$timer.auto", "background": "rgba(0, 0, 0, 0.65)", "fontFamily": "$mono", "fontWeight": 700, "align": "right" },
+      "props": { "showSign": true, "flashOnOvertime": false, "format": "auto" }
+    }
+  ]
+}

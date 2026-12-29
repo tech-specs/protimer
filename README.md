@@ -99,6 +99,9 @@ is a show tool, not an Electron app). See
   the whole rundown with start times that move as the show runs late, and a
   warning when a hard anchor no longer fits. An optional crew PIN opens it
   without giving away control
+- **Browser output** — any layout at `/output`, for an OBS browser source, a TV
+  or a spare laptop, with an optional see-through background. View only, and
+  the crew PIN opens it
 - **Headless/rack options** — `HARDOUT_LAN_PORT` / `HARDOUT_OSC_PORT` /
   `HARDOUT_LAN_PIN` / `HARDOUT_LAN_CREW_PIN` auto-start the control server at launch;
   `HARDOUT_AUTO_OPEN=1` opens the default project's output at launch (the
@@ -156,5 +159,5 @@ launch with `WEBKIT_DISABLE_COMPOSITING_MODE=1` as a troubleshooting flag.
 
 The end-of-time bell and spreadsheet paste are adapted from
 [ProTimer](https://github.com/srdjankotarlic/protimer) by Srdjan Kotarlic
-(MIT). The full list and license text are in
+(MIT), which also inspired the browser output. The full list and license text are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

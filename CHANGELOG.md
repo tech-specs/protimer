@@ -9,6 +9,10 @@ Notable changes to HardOut. Versions follow [Semantic Versioning](https://semver
   giving away control. See [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md#crew-page).
 - Bell when time is up: an optional sound on the operator's computer, off by
   default. Press **Test** to check that it can be heard.
+- Browser output: any layout as a web page, for an OBS browser source, a TV or
+  a spare laptop, with a see-through background if you want one. View only, and
+  the crew PIN opens it. Includes a new *Stream Overlay* layout. See
+  [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md#browser-output).
 - Paste a rundown straight from Excel or Google Sheets.
 - CSV files and pasted rows open in a preview first, where you add them to the
   rundown or replace it. A duration or start time that could not be read is
@@ -17,8 +21,8 @@ Notable changes to HardOut. Versions follow [Semantic Versioning](https://semver
   files separated by semicolons.
 
 The bell's timing and the paste feature are adapted from
-[ProTimer](https://github.com/srdjankotarlic/protimer) by Srdjan Kotarlic, with
-thanks. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[ProTimer](https://github.com/srdjankotarlic/protimer) by Srdjan Kotarlic, and
+the browser output is inspired by it, with thanks. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## 0.2.0
 

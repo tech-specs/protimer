@@ -14,10 +14,12 @@
 
 pub mod ack;
 pub mod osc;
+pub mod output;
 pub mod remote;
 mod remote_ui;
 
 pub use ack::{CommandAck, RemoteCmdTx, RemoteRequest, ACK_TIMEOUT};
+pub use output::OutputSource;
 pub use remote::{RemoteCommandV1, RemoteError};
 
 use ack::make_request;
@@ -29,6 +31,8 @@ use axum::routing::{get, post};
 use axum::Router;
 use hardout_core::{CommandSource, CrewView, StateSnapshot};
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -40,11 +44,11 @@ pub struct ServerCfg {
     /// Optional 4-digit PIN for HTTP/WS (OSC stays open per venue convention;
     /// it has its own on/off switch via `osc_addr`).
     pub pin: Option<String>,
-    /// Optional second PIN that opens the crew page and nothing else, so the
-    /// crew can follow the rundown without being able to run the show.
+    /// Optional second PIN that opens only the view-only pages (crew page and
+    /// browser output), so people can follow without being able to run the show.
     pub crew_pin: Option<String>,
     /// How long an unauthenticated WS may sit before being closed.
-    pub auth_timeout: std::time::Duration,
+    pub auth_timeout: Duration,
 }
 
 impl ServerCfg {
@@ -54,7 +58,7 @@ impl ServerCfg {
             osc_addr,
             pin,
             crew_pin: None,
-            auth_timeout: std::time::Duration::from_secs(10),
+            auth_timeout: Duration::from_secs(10),
         }
     }
 
@@ -79,9 +83,23 @@ struct ServerState {
     /// Latest-value snapshot fan-out (`None` until the first emit).
     snap_tx: watch::Sender<Option<StateSnapshot>>,
     crew_tx: watch::Sender<Option<CrewView>>,
+    output: Arc<dyn OutputSource>,
     pin: Option<String>,
     crew_pin: Option<String>,
-    auth_timeout: std::time::Duration,
+    auth_timeout: Duration,
+}
+
+impl ServerState {
+    /// Opens everything, control included. No PIN set means open to all.
+    fn is_control_pin(&self, sent: Option<&str>) -> bool {
+        self.pin.is_none() || sent == self.pin.as_deref()
+    }
+
+    /// Opens the view-only pages. The crew PIN is accepted here and nowhere
+    /// else.
+    fn is_viewer_pin(&self, sent: Option<&str>) -> bool {
+        self.is_control_pin(sent) || (sent.is_some() && sent == self.crew_pin.as_deref())
+    }
 }
 
 pub struct ServerHandle {
@@ -112,6 +130,7 @@ pub async fn start(
     cmd_tx: mpsc::Sender<RemoteRequest>,
     snap_tx: watch::Sender<Option<StateSnapshot>>,
     crew_tx: watch::Sender<Option<CrewView>>,
+    output: Arc<dyn OutputSource>,
 ) -> std::io::Result<ServerHandle> {
     cfg.check_pins()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -120,6 +139,7 @@ pub async fn start(
         cmd_tx: cmd_tx.clone(),
         snap_tx,
         crew_tx,
+        output,
         pin: cfg.pin.clone(),
         crew_pin: cfg.crew_pin.clone(),
         auth_timeout: cfg.auth_timeout,
@@ -132,6 +152,11 @@ pub async fn start(
         .route("/", get(serve_remote_ui))
         .route("/crew", get(serve_crew_ui))
         .route("/api/v1/crew", get(get_crew))
+        .route("/output", get(output::page))
+        .route("/assets/{name}", get(output::page_asset))
+        .route("/api/v1/output", get(output::looks))
+        .route("/api/v1/output/image/{id}", get(output::image))
+        .route("/ws/v1/output", get(output::ws_upgrade))
         .route("/api/v1/state", get(get_state))
         .route("/api/v1/command", post(post_command))
         .route("/ws/v1", get(ws_upgrade))
@@ -172,17 +197,11 @@ fn sent_pin(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
-    match &state.pin {
-        None => true,
-        Some(pin) => sent_pin(headers) == Some(pin),
-    }
+    state.is_control_pin(sent_pin(headers))
 }
 
-/// The crew view opens with either PIN. The crew PIN is accepted here and
-/// nowhere else.
-fn crew_pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
-    pin_ok(state, headers)
-        || (state.crew_pin.is_some() && sent_pin(headers) == state.crew_pin.as_deref())
+fn viewer_pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
+    state.is_viewer_pin(sent_pin(headers))
 }
 
 /// Browsers attach Origin to WebSocket upgrades and cross-site POSTs; the
@@ -214,7 +233,7 @@ async fn serve_crew_ui() -> impl IntoResponse {
 }
 
 async fn get_crew(State(state): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
-    if !crew_pin_ok(&state, &headers) {
+    if !viewer_pin_ok(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
     }
     let latest = state.crew_tx.borrow().clone();
@@ -288,7 +307,7 @@ async fn ws_upgrade(
     }
     // Programmatic clients may pre-authenticate via the PIN header;
     // browsers use the in-band handshake below.
-    let preauthed = state.pin.is_none() || pin_ok(&state, &headers);
+    let preauthed = pin_ok(&state, &headers);
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| handle_ws(socket, state, preauthed))
         .into_response()
@@ -306,33 +325,42 @@ fn control_msg(kind: &str) -> Message {
 /// Explicit auth handshake: `auth_required` -> `authenticate(pin)` ->
 /// `authenticated` / `auth_failed`. NOTHING (no snapshots, no command
 /// processing) happens before authentication succeeds. One attempt; failure
-/// or timeout closes the socket.
-async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
-    let mut snap_rx = state.snap_tx.subscribe();
-
+/// or timeout closes the socket. Returns whether the client may stay.
+async fn authenticate(
+    socket: &mut WebSocket,
+    timeout: Duration,
+    preauthed: bool,
+    accept: impl Fn(&str) -> bool,
+) -> bool {
     if !preauthed {
         if socket.send(control_msg("auth_required")).await.is_err() {
-            return;
+            return false;
         }
         #[derive(serde::Deserialize)]
         struct AuthMsg {
             r#type: String,
             pin: String,
         }
-        let first = tokio::time::timeout(state.auth_timeout, socket.recv()).await;
+        let first = tokio::time::timeout(timeout, socket.recv()).await;
         let ok = match first {
             Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<AuthMsg>(&text)
-                .map(|m| m.r#type == "authenticate" && Some(m.pin) == state.pin)
+                .map(|m| m.r#type == "authenticate" && accept(&m.pin))
                 .unwrap_or(false),
             _ => false, // timeout, close, non-text, or transport error
         };
         if !ok {
             let _ = socket.send(control_msg("auth_failed")).await;
             let _ = socket.send(Message::Close(None)).await;
-            return;
+            return false;
         }
     }
-    if socket.send(control_msg("authenticated")).await.is_err() {
+    socket.send(control_msg("authenticated")).await.is_ok()
+}
+
+async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
+    let mut snap_rx = state.snap_tx.subscribe();
+    let accept = |pin: &str| state.is_control_pin(Some(pin));
+    if !authenticate(&mut socket, state.auth_timeout, preauthed, accept).await {
         return;
     }
 

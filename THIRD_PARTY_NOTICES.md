@@ -17,6 +17,9 @@ affiliated with it or endorsed by its author. From it, HardOut has:
 | `crates/hardout-core/src/alerts.rs`: when the end-of-time bell rings | `timer-alerts.js` and its tests | Rewritten in Rust |
 | `crates/hardout-persist/src/csv_io.rs`: telling separators apart in pasted rows, and the title, duration, notes order | `parseRundownCSV` in `controller.html` | Rewritten in Rust |
 
+The browser output for OBS (`crates/hardout-server/src/output.rs` and
+`ui/src/output/`) is inspired by ProTimer's, but shares no code with it.
+
 Used under the MIT License:
 
 > MIT License

@@ -3,6 +3,8 @@
 //! authenticated/auth_failed. No snapshots and no command processing before
 //! authentication. Post-auth commands receive `{"type":"ack",...}`.
 
+mod common;
+
 use futures_util::{SinkExt, StreamExt};
 use hardout_core::{Command, CommandSource, Engine, Project, Segment};
 use hardout_server::{start, CommandAck, RemoteRequest, ServerCfg, ServerHandle};
@@ -46,6 +48,7 @@ async fn spawn_server(
         cmd_tx,
         snap_tx.clone(),
         watch::channel(None).0,
+        common::fake_output(),
     )
     .await
     .unwrap();

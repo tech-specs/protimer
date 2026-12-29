@@ -4,7 +4,9 @@
 use crate::runtime::dispatch_command;
 use crate::state::AppState;
 use hardout_core::ShowMode;
+use hardout_server::output::{File, Looks, OutputSource};
 use serde::Serialize;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 
@@ -29,6 +31,37 @@ fn lan_addresses() -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Feeds the browser output from the running show.
+struct AppOutput(AppHandle);
+
+impl OutputSource for AppOutput {
+    fn ui_file(&self, path: &str) -> Option<File> {
+        let asset = self.0.asset_resolver().get(path.to_string())?;
+        Some(File {
+            bytes: asset.bytes,
+            mime: asset.mime_type,
+        })
+    }
+
+    fn show_image(&self, id: &str) -> Option<File> {
+        let state = self.0.state::<AppState>();
+        let bytes = crate::state::relock(&state.assets).get(id)?.clone();
+        Some(File {
+            mime: crate::mime_for(&bytes).to_string(),
+            bytes,
+        })
+    }
+
+    fn looks(&self) -> Looks {
+        let state = self.0.state::<AppState>();
+        let engine = crate::state::relock(&state.engine);
+        Looks {
+            theme: engine.project().theme.clone(),
+            layouts: engine.project().all_layouts(),
+        }
+    }
 }
 
 #[tauri::command]
@@ -173,9 +206,15 @@ async fn start_lan_server_inner(
     );
     cfg.crew_pin = crew_pin;
     cfg.check_pins()?;
-    let handle = hardout_server::start(cfg, cmd_tx, state.snap_tx.clone(), state.crew_tx.clone())
-        .await
-        .map_err(|e| format!("failed to bind LAN server: {e}"))?;
+    let handle = hardout_server::start(
+        cfg,
+        cmd_tx,
+        state.snap_tx.clone(),
+        state.crew_tx.clone(),
+        Arc::new(AppOutput(app.clone())),
+    )
+    .await
+    .map_err(|e| format!("failed to bind LAN server: {e}"))?;
 
     let status = LanStatus {
         running: true,

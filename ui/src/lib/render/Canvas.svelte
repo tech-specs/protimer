@@ -8,11 +8,14 @@
     theme,
     snapshot,
     assetResolver = () => "",
+    transparent = false,
   }: {
     layout: Layout;
     theme: Theme;
     snapshot: StateSnapshot;
     assetResolver?: (id: string) => string;
+    /** Drop the theme background, to lay the canvas over video. */
+    transparent?: boolean;
   } = $props();
 
   let host: HTMLDivElement | undefined = $state();
@@ -42,7 +45,12 @@
   });
 </script>
 
-<div class="pt-canvas-host" bind:this={host} style={themeToVars(theme)}>
+<div
+  class="pt-canvas-host"
+  class:pt-transparent={transparent}
+  bind:this={host}
+  style={themeToVars(theme)}
+>
   <div
     class="pt-canvas"
     style="width: {layout.canvas.w}px; height: {layout.canvas
@@ -61,6 +69,9 @@
     height: 100%;
     overflow: hidden;
     background: var(--pt-bg, #000);
+  }
+  .pt-transparent {
+    background: transparent;
   }
   .pt-canvas {
     position: absolute;

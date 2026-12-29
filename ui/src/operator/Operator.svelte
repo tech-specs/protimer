@@ -304,7 +304,7 @@
       <div class="right">
         <OutputsPanel {config} />
         <SettingsPanel {config} />
-        <LanPanel />
+        <LanPanel layouts={config.layouts} />
         <div class="panel log-panel">
           <h2>Activity</h2>
           <div class="log mono">
@@ -545,8 +545,17 @@
     gap: 10px;
     min-height: 0;
   }
-  .log-panel {
-    flex: 1;
+  /* Panels keep their height and the column scrolls. Squeezed, they would
+     spill over each other. */
+  .right {
+    overflow-y: auto;
+  }
+  .right > :global(.panel) {
+    flex-shrink: 0;
+  }
+  .right > .log-panel {
+    flex: 1 0 140px;
+    max-height: 100%;
   }
   .log {
     overflow-y: auto;

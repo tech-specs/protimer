@@ -9,7 +9,7 @@ OSC** in the operator console, or at launch with environment variables:
 | `HARDOUT_LAN_PORT=4590` | Start HTTP/WebSocket on this port. Required for the others. |
 | `HARDOUT_OSC_PORT=4591` | Also listen for OSC on this UDP port. |
 | `HARDOUT_LAN_PIN=1234` | Require this PIN from HTTP and WebSocket clients. |
-| `HARDOUT_LAN_CREW_PIN=5678` | A second PIN that opens only the [crew page](#crew-page). Needs `HARDOUT_LAN_PIN`, and must differ from it. |
+| `HARDOUT_LAN_CREW_PIN=5678` | A second PIN that opens only the [crew page](#crew-page) and the [browser output](#browser-output). Needs `HARDOUT_LAN_PIN`, and must differ from it. |
 
 It listens on every network interface of the machine. **Without a PIN, anyone
 who can reach the port can run the show, and OSC never has a PIN.** Keep it on
@@ -45,12 +45,44 @@ the browser remote and run the show.**
 
 The page updates every two seconds and says so when it loses its connection.
 
+## Browser output
+
+Any published layout as a web page: a browser source in OBS or vMix, a smart
+TV, a spare laptop. It has no controls and leaves out segment notes.
+
+The easiest way to get the address is **LAN Remote · OSC** in the operator
+console: start the server, choose a layout, and copy the line it shows. By hand:
+
+```
+http://<machine-ip>:4590/output?layout=builtin.overlay&transparent=1#pin=5678
+```
+
+| Part | Meaning |
+|---|---|
+| `layout` | Layout id. `builtin.overlay` is a small timer in the bottom right corner. Default: `builtin.stage` |
+| `transparent=1` | See-through background, to lay the timer over video |
+| `#pin=` | The crew PIN, or the control PIN. Prefer the crew PIN: anyone who sees the address can read it. Browsers do not send this part with the page request or write it to server logs |
+
+In OBS, add a **Browser** source with this address, width 1920 and height 1080.
+
+- Changes to the layout, theme or logo appear by themselves.
+- With a transparent background, blackout hides everything, **Flash** does
+  nothing, and a lost connection leaves the picture empty instead of showing a
+  message or a frozen clock on the stream.
+- With a normal background, a lost connection is announced on the page. It
+  reconnects by itself either way.
+
+Scripts can open the same stream at `ws://<machine-ip>:4590/ws/v1/output`. It
+works like the [WebSocket](#websocket) below, but accepts either PIN and
+ignores commands.
+
 ## HTTP
 
 | Method and path | Purpose |
 |---|---|
 | `GET /api/v1/state` | Current show state as JSON |
 | `GET /api/v1/crew` | The rundown with live start times; accepts either PIN |
+| `GET /api/v1/output` | Theme and published layouts for the browser output; accepts either PIN |
 | `POST /api/v1/command` | Run one command |
 
 `/api/state` and `/api/command` are aliases kept for existing button mappings.

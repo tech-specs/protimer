@@ -103,6 +103,7 @@ impl Layout {
             include_str!("../layouts/producer.json"),
             include_str!("../layouts/minimal.json"),
             include_str!("../layouts/clock.json"),
+            include_str!("../layouts/overlay.json"),
         ]
         .iter()
         .map(|s| serde_json::from_str(s).expect("built-in layout must parse"))

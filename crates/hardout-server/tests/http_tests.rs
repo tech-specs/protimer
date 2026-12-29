@@ -1,6 +1,8 @@
 //! Integration tests against a real bound server on an ephemeral port, with
 //! fake engine channels — no Tauri, no engine, just the contract.
 
+mod common;
+
 use hardout_core::{Command, CommandSource, Engine, Project, Segment};
 use hardout_server::{start, CommandAck, RemoteRequest, ServerCfg};
 use std::time::{Duration, Instant};
@@ -38,6 +40,7 @@ async fn spawn_server(
         cmd_tx,
         snap_tx.clone(),
         watch::channel(None).0,
+        common::fake_output(),
     )
     .await
     .unwrap();
@@ -374,7 +377,14 @@ async fn spawn_crew_server(
     cfg.crew_pin = crew_pin.map(str::to_string);
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
     let snap_tx = watch::channel(Some(sample_snapshot())).0;
-    let handle = start(cfg, cmd_tx, snap_tx, watch::channel(Some(view)).0).await?;
+    let handle = start(
+        cfg,
+        cmd_tx,
+        snap_tx,
+        watch::channel(Some(view)).0,
+        common::fake_output(),
+    )
+    .await?;
     Ok((handle, cmd_rx))
 }
 

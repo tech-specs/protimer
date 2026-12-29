@@ -1,5 +1,8 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import type { Layout } from "../lib/types";
+
+  let { layouts }: { layouts: Layout[] } = $props();
 
   interface LanStatus {
     running: boolean;
@@ -17,6 +20,16 @@
   let pin = $state("");
   let crewPin = $state("");
   let error = $state("");
+  let outputLayout = $state("builtin.overlay");
+  let outputTransparent = $state(true);
+
+  /** Address of a browser output, with the PIN left for a person to fill in. */
+  const outputPath = $derived.by(
+    () =>
+      `/output?layout=${encodeURIComponent(outputLayout)}` +
+      (outputTransparent ? "&transparent=1" : "") +
+      (status?.pin_required ? "#pin=PIN" : ""),
+  );
 
   async function refresh() {
     status = await invoke<LanStatus>("lan_status");
@@ -80,6 +93,26 @@
       {/if}
     </div>
     <div class="row">
+      <span class="muted">Browser output</span>
+      <select bind:value={outputLayout} aria-label="Layout for the browser output">
+        {#each layouts as layout (layout.id)}
+          <option value={layout.id}>{layout.name}</option>
+        {/each}
+      </select>
+      <label class="row">
+        <input type="checkbox" bind:checked={outputTransparent} /> Transparent
+      </label>
+    </div>
+    {#if status.addresses[0]}
+      <div class="addrs mono">http://{status.addresses[0]}:{status.http_port}{outputPath}</div>
+    {/if}
+    <div class="muted small">
+      View only, for an OBS browser source, a TV or a laptop.
+      {#if status.pin_required}
+        Put the {status.crew_pin_set ? "crew" : "control"} PIN at the end in place of PIN.
+      {/if}
+    </div>
+    <div class="row">
       <button class="danger" onclick={toggle}>Stop server</button>
     </div>
   {:else}
@@ -136,6 +169,7 @@
     font-size: 13px;
     color: var(--accent);
     user-select: text;
+    overflow-wrap: anywhere;
   }
   .port {
     width: 64px;

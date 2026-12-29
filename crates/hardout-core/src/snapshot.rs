@@ -116,3 +116,17 @@ pub struct StateSnapshot {
     #[serde(default)]
     pub show_mode: ShowMode,
 }
+
+impl StateSnapshot {
+    /// The same state for people outside the control room: segment notes are
+    /// the operator's own.
+    pub fn without_notes(mut self) -> Self {
+        for cue in [&mut self.cue.current, &mut self.cue.next]
+            .into_iter()
+            .flatten()
+        {
+            cue.notes.clear();
+        }
+        self
+    }
+}

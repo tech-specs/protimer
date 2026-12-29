@@ -808,7 +808,7 @@ fn message_preset_resolves_from_settings() {
 #[test]
 fn builtin_layouts_parse_and_reference_theme_tokens() {
     let layouts = Layout::builtins();
-    assert_eq!(layouts.len(), 4);
+    assert_eq!(layouts.len(), 5);
     let theme = Theme::default();
     for layout in &layouts {
         assert!(!layout.components.is_empty());
