@@ -144,8 +144,8 @@
     const path =
       lastProjectPath ??
       (await save({
-        defaultPath: "show.ptshow",
-        filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+        defaultPath: "show.hardout",
+        filters: [{ name: "HardOut Show", extensions: ["hardout"] }],
       }));
     if (!path) return;
     await saveTo(path);
@@ -161,8 +161,8 @@
 
   async function doSaveAs() {
     const path = await save({
-      defaultPath: lastProjectPath ?? "show.ptshow",
-      filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+      defaultPath: lastProjectPath ?? "show.hardout",
+      filters: [{ name: "HardOut Show", extensions: ["hardout"] }],
     });
     if (!path) return;
     await saveTo(path);
@@ -171,7 +171,8 @@
   async function doOpen() {
     const path = await open({
       multiple: false,
-      filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+      // .ptshow: the same format, saved by test builds from before the rename.
+      filters: [{ name: "HardOut Show", extensions: ["hardout", "ptshow"] }],
     });
     if (typeof path !== "string") return;
     await loadProject(path);
@@ -220,7 +221,7 @@
     <header>
       <div class="brand">
         <span class="logo-dot"></span>
-        <strong>ProTimer</strong>
+        <strong>HardOut</strong>
         <span class="muted show-name">{config.meta.name || "Untitled Show"}</span>
       </div>
       <div class="row">
@@ -290,13 +291,13 @@
         <h3>Recover interrupted show?</h3>
         {#if recovery.has_runtime}
           <p class="muted">
-            ProTimer did not shut down cleanly. A show was in progress
+            HardOut did not shut down cleanly. A show was in progress
             (autosaved at {fmtClock(recovery.wall_ms)},
             {fmtTimer(recovery.downtime_ms)} ago).
           </p>
         {:else}
           <p class="muted">
-            ProTimer did not shut down cleanly. The show project can be
+            HardOut did not shut down cleanly. The show project can be
             restored, but no consistent timer checkpoint was found — clocks
             and cue position will start fresh.
           </p>

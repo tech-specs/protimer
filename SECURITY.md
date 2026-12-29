@@ -5,19 +5,19 @@
 Please **do not** file a public GitHub issue for security vulnerabilities.
 
 Report vulnerabilities privately through
-[GitHub Security Advisories](https://github.com/tech-specs/protimer/security/advisories/new).
+[GitHub Security Advisories](https://github.com/tech-specs/hardout/security/advisories/new).
 We will acknowledge your report within a few business days and work with you
 on a coordinated disclosure timeline.
 
 ## Threat model
 
-ProTimer is an **offline-first** desktop application. Understanding what it
+HardOut is an **offline-first** desktop application. Understanding what it
 does and does not expose helps you assess risk:
 
 | Surface | Default | Notes |
 |---|---|---|
 | LAN remote control (HTTP/WS) | **Off** | Must be explicitly started by the operator. When started it binds `0.0.0.0` on the chosen port — every interface the machine can be reached on, not only a "local" one — so run it on an isolated show network. An optional PIN gates HTTP and WebSocket clients; without one, anyone who can reach the port has full show control (the Show Mode preflight warns about this). Commands sent by web pages from another site are refused. Traffic is unencrypted. |
-| OSC control (inbound) | **Off** | Independently enabled. ProTimer *listens* for OSC from Bitfocus Companion, Stream Deck, and similar; it does not send OSC. |
+| OSC control (inbound) | **Off** | Independently enabled. HardOut *listens* for OSC from Bitfocus Companion, Stream Deck, and similar; it does not send OSC. |
 | Remote commands | Allow-listed | All inbound remote control messages are validated against `RemoteCommandV1`; unrecognised messages are rejected. |
 | OSC transport | Unauthenticated UDP | OSC is intentionally unauthenticated — it follows the standard OSC protocol and relies on **network isolation** (a dedicated show VLAN or point-to-point link) for security. Inbound OSC still passes through the same `RemoteCommandV1` allowlist and bounds checks as HTTP/WS. Do not expose the OSC port to untrusted networks. |
 | Internet connectivity | None | The app makes no outbound network requests. There is no telemetry, update check, or cloud sync. |

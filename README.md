@@ -1,7 +1,7 @@
-# ProTimer
+# HardOut
 
-[![CI](https://github.com/tech-specs/protimer/actions/workflows/ci.yml/badge.svg)](https://github.com/tech-specs/protimer/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/tech-specs/protimer?include_prereleases&label=download)](https://github.com/tech-specs/protimer/releases/latest)
+[![CI](https://github.com/tech-specs/hardout/actions/workflows/ci.yml/badge.svg)](https://github.com/tech-specs/hardout/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/tech-specs/hardout?include_prereleases&label=download)](https://github.com/tech-specs/hardout/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A professional speaker timer for event professionals: rundown-driven speaker
@@ -17,19 +17,19 @@ in lockstep and paused timers can never drift.
 ## Download
 
 Installers for every platform are on the
-**[latest release page](https://github.com/tech-specs/protimer/releases/latest)**
+**[latest release page](https://github.com/tech-specs/hardout/releases/latest)**
 — pick the file for your machine (full steps and unsigned-build notes in
 [docs/INSTALL.md](docs/INSTALL.md)):
 
 | Platform | File | Notes |
 |---|---|---|
-| **Windows 10/11** | `ProTimer_<version>_x64.msi` | Standard MSI installer |
-| Windows 10/11 | `ProTimer_<version>_x64-setup.exe` | Per-user install, no admin needed |
-| Windows, **air-gapped rigs** | `ProTimer_<version>_x64_offline.msi` | WebView2 runtime embedded — installs with zero internet |
-| **macOS 10.15+** (Intel + Apple Silicon) | `ProTimer_<version>_universal.dmg` | One universal build; needs a one-time approval on first launch |
-| **Debian 12+ / Ubuntu 22.04+** | `ProTimer_<version>_amd64.deb` | `sudo apt install ./ProTimer_*.deb` |
-| **Fedora / RHEL 10** | `ProTimer_<version>_x86_64.rpm` | `sudo dnf install ./ProTimer_*.rpm`; RHEL needs EPEL |
-| **Other Linux** (glibc 2.35+) | `ProTimer_<version>_amd64.AppImage` | `chmod +x`, then run |
+| **Windows 10/11** | `HardOut_<version>_x64.msi` | Standard MSI installer |
+| Windows 10/11 | `HardOut_<version>_x64-setup.exe` | Per-user install, no admin needed |
+| Windows, **air-gapped rigs** | `HardOut_<version>_x64_offline.msi` | WebView2 runtime embedded — installs with zero internet |
+| **macOS 10.15+** (Intel + Apple Silicon) | `HardOut_<version>_universal.dmg` | One universal build; needs a one-time approval on first launch |
+| **Debian 12+ / Ubuntu 22.04+** | `HardOut_<version>_amd64.deb` | `sudo apt install ./HardOut_*.deb` |
+| **Fedora / RHEL 10** | `HardOut_<version>_x86_64.rpm` | `sudo dnf install ./HardOut_*.rpm`; RHEL needs EPEL |
+| **Other Linux** (glibc 2.35+) | `HardOut_<version>_amd64.AppImage` | `chmod +x`, then run |
 
 Every release includes `SHA256SUMS.txt` for download verification. Releases
 are built by [`release.yml`](.github/workflows/release.yml) with enforced
@@ -66,11 +66,11 @@ is a show tool, not an Electron app). See
   amplifier works identically; monitor hotplug detection, Identify, and a
   warning when an open display stops updating
 - **Branding** — theme color tokens and logo upload, embedded in the project
-- **Show safety** — `.ptshow` project files (zip container, atomic writes),
+- **Show safety** — `.hardout` project files (zip container, atomic writes),
   rolling autosaves, crash recovery that restores cue position, actuals and
   clocks (optionally counting the downtime), close-request interception on
   output windows. Closing the operator console leaves outputs running; launch
-  ProTimer again to get the console back
+  HardOut again to get the console back
 - **Keyboard-first operation** — Space start/pause, ←/→ cues, ± adjust,
   B blackout, F flash, M message, 1–9 presets, Ctrl/Cmd+S save
 - **WYSIWYG layout editor** — drag/resize/snap components on the 1920×1080
@@ -81,16 +81,16 @@ is a show tool, not an Electron app). See
 - **LAN remote + OSC** — off by default; when enabled, serves a
   self-contained browser remote (phone/tablet on the venue AP), a REST/WS
   API, and a Bitfocus-Companion-friendly OSC surface
-  (`/protimer/timer/start`, `/protimer/cue/next`, `/protimer/message/set` …)
+  (`/hardout/timer/start`, `/hardout/cue/next`, `/hardout/message/set` …)
   on ports 4590/4591. Optional PIN; every remote command is attributed by
   source in the operator activity log. HTTP/WS return an authoritative
   applied/rejected ack (optional client `id`, resulting snapshot `seq`) —
   transport acceptance alone is never treated as engine success. OSC remains
   fire-and-forget UDP. Full reference:
   [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md)
-- **Headless/rack options** — `PROTIMER_LAN_PORT` / `PROTIMER_OSC_PORT` /
-  `PROTIMER_LAN_PIN` auto-start the control server at launch;
-  `PROTIMER_AUTO_OPEN=1` opens the default project's output at launch (the
+- **Headless/rack options** — `HARDOUT_LAN_PORT` / `HARDOUT_OSC_PORT` /
+  `HARDOUT_LAN_PIN` auto-start the control server at launch;
+  `HARDOUT_AUTO_OPEN=1` opens the default project's output at launch (the
   last project is not reloaded)
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
@@ -103,11 +103,11 @@ drag-reorder.
 ## Repository layout
 
 ```
-crates/protimer-core      Pure domain: timer engine, rundown, layouts, wire types.
+crates/hardout-core       Pure domain: timer engine, rundown, layouts, wire types.
                           No I/O, no async — deterministic and fully unit-tested.
-crates/protimer-persist   .ptshow container, CSV, autosave/recovery (all disk I/O).
-crates/protimer-server    axum HTTP/WS + OSC LAN control.
-crates/protimer-app       Tauri 2 shell: engine actor, IPC commands, windows.
+crates/hardout-persist    .hardout container, CSV, autosave/recovery (all disk I/O).
+crates/hardout-server     axum HTTP/WS + OSC LAN control.
+crates/hardout-app        Tauri 2 shell: engine actor, IPC commands, windows.
 ui/                       Svelte 5 + Vite multi-page frontend:
                           operator console, layout editor, display renderer.
 ```
@@ -124,7 +124,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev \
 ```sh
 cd ui && npm install && npm run build && cd ..
 cargo test --workspace          # engine, persistence, wire-contract tests
-cargo run -p protimer-app --features tauri/custom-protocol   # run the app
+cargo run -p hardout-app --features tauri/custom-protocol   # run the app
 ```
 
 Without `--features tauri/custom-protocol` a debug build looks for the Vite dev
@@ -134,7 +134,7 @@ server and shows "Connection refused". For hot reload, use `cargo tauri dev`
 Wire-format golden fixtures are checked from both sides: `cargo test` verifies
 the Rust serialization, `cd ui && npm test` parses the same fixtures against
 the TypeScript mirrors. Regenerate after intentional changes with
-`UPDATE_GOLDENS=1 cargo test -p protimer-core`.
+`UPDATE_GOLDENS=1 cargo test -p hardout-core`.
 
 ## Linux display note
 

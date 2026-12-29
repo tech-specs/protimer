@@ -1,0 +1,66 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "HardOut",
+  "version": "0.2.0",
+  "identifier": "io.github.tech-specs.hardout",
+  "build": {
+    "beforeDevCommand": "npm run dev --prefix ../ui",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "operator",
+        "title": "HardOut — Operator",
+        "url": "operator.html",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1080,
+        "minHeight": 680
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' showasset: http://showasset.localhost data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "msi",
+      "nsis",
+      "deb",
+      "rpm",
+      "appimage",
+      "dmg",
+      "app"
+    ],
+    "category": "Utility",
+    "publisher": "HardOut",
+    "copyright": "Copyright (c) 2026 tech-specs and the HardOut contributors",
+    "shortDescription": "Professional speaker timer for live events",
+    "longDescription": "Rundown-driven speaker timer for professional event production: count-down/count-up with color thresholds, TRT and schedule diff, operator messaging, and multi-monitor confidence displays. Fully offline; optional closed-LAN remote control and OSC (Bitfocus Companion friendly).",
+    "licenseFile": "../../LICENSE",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ],
+    "linux": {
+      "deb": {
+        "section": "utils"
+      },
+      "rpm": {
+        "epoch": 0
+      }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
+  }
+}
