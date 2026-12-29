@@ -1,4 +1,9 @@
-# HardOut
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/hardout-horizontal-dark.svg">
+    <img alt="HardOut" src="docs/brand/hardout-horizontal-light.svg" width="360">
+  </picture>
+</h1>
 
 [![CI](https://github.com/tech-specs/hardout/actions/workflows/ci.yml/badge.svg)](https://github.com/tech-specs/hardout/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/tech-specs/hardout?include_prereleases&label=download)](https://github.com/tech-specs/hardout/releases/latest)

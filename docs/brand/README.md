@@ -12,10 +12,23 @@ is intended for HardOut and its companion show apps.
 | [hardout-horizontal-light.svg](hardout-horizontal-light.svg) | Horizontal lockup for white and other light backgrounds |
 | [hardout-horizontal-dark.svg](hardout-horizontal-dark.svg) | Horizontal lockup for dark backgrounds |
 | [hardout-icon.svg](hardout-icon.svg) | Standalone app icon and favicon |
+| [hardout-icon-macos.svg](hardout-icon-macos.svg) | The app icon with the margin macOS expects; source for `icon.icns` only |
 | [hardout-mark-mono.svg](hardout-mark-mono.svg) | One-color mark for print, stamps, and small sizes; change its fill to white or another single color as needed |
 
 All wordmark lettering is converted to vector paths. The lockups and one-color
 mark have transparent backgrounds.
+
+## Regenerating the app icons
+
+The files in `crates/hardout-app/icons` are generated from the two icon SVGs.
+From the repository root, with `tauri-cli` installed:
+
+```sh
+cargo tauri icon docs/brand/hardout-icon.svg -o /tmp/icons
+cargo tauri icon docs/brand/hardout-icon-macos.svg -o /tmp/icons-macos
+cp /tmp/icons/{32x32.png,128x128.png,128x128@2x.png,icon.png,icon.ico} crates/hardout-app/icons/
+cp /tmp/icons-macos/icon.icns crates/hardout-app/icons/
+```
 
 ## Usage
 
