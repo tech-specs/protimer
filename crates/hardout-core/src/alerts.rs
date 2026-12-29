@@ -18,9 +18,8 @@ impl ZeroCrossing {
     /// Observe the timer (`None` when no segment is live). Returns true when
     /// it has just run out.
     pub fn observe(&mut self, remaining_ms: Option<i64>, running: bool) -> bool {
-        let has_time = remaining_ms.is_some_and(|ms| ms > 0);
-        let ran_out = self.armed && running && remaining_ms.is_some() && !has_time;
-        self.armed = has_time;
+        let ran_out = self.armed && running && remaining_ms.is_some_and(|ms| ms <= 0);
+        self.armed = remaining_ms.is_some_and(|ms| ms > 0);
         ran_out
     }
 

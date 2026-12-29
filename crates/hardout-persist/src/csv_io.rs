@@ -12,7 +12,7 @@
 //!   length/planned, notes, start/time/scheduled, anchor/fixed/hard.
 //! - **Without a header** — the positional order is title, presenter,
 //!   duration, notes; or title, duration, notes when the second column of the
-//!   first row is already a duration.
+//!   first row is a duration and the third is not.
 //!
 //! Start times never go through duration parsing: `09:00` as a duration
 //! means nine minutes (MM:SS), so mixing the two would silently corrupt a
@@ -186,12 +186,15 @@ impl Columns {
     }
 }
 
-/// Truthy spellings a producer might put in an anchor column.
-fn parse_bool_field(raw: &str) -> bool {
-    matches!(
-        raw.trim().to_lowercase().as_str(),
-        "1" | "y" | "yes" | "true" | "x" | "anchor" | "fixed" | "hard"
-    )
+/// The ways a producer might fill in an anchor column; `None` if unclear.
+fn parse_bool_field(raw: &str) -> Option<bool> {
+    match raw.trim().to_lowercase().as_str() {
+        "1" | "y" | "yes" | "true" | "x" | "✓" | "✔" | "anchor" | "fixed" | "hard" => {
+            Some(true)
+        }
+        "" | "0" | "n" | "no" | "false" | "-" | "–" | "—" => Some(false),
+        _ => None,
+    }
 }
 
 /// One spreadsheet row, ready to preview.
@@ -278,11 +281,16 @@ pub fn parse_rundown_text(text: &str) -> Result<RundownImport, PersistError> {
                 "Start \"{raw}\" was not understood, so it was left out."
             ));
         }
-        if parse_bool_field(cell(cols.anchor)) {
-            seg.anchor = seg.scheduled_start.is_some();
-            if !seg.anchor {
+        let raw = cell(cols.anchor);
+        match parse_bool_field(raw) {
+            Some(true) if seg.scheduled_start.is_some() => seg.anchor = true,
+            Some(true) => {
                 problems.push("A hard anchor needs a start time, so it was not anchored.".into());
             }
+            Some(false) => {}
+            None => problems.push(format!(
+                "Anchor \"{raw}\" was not understood, so it was not anchored."
+            )),
         }
         out.rows.push(ImportedRow {
             segment: seg,
@@ -584,7 +592,9 @@ mod tests {
             "Title,Duration,Start,Anchor\n\
              Panel,soon,later,\n\
              Lunch,,,yes\n\
-             ,15,,\n",
+             ,15,,\n\
+             News,5,9:00,locked\n\
+             Hit,5,9:05,✓\n",
         );
         assert_eq!(
             import.rows[0].problems,
@@ -600,6 +610,11 @@ mod tests {
                 "A hard anchor needs a start time, so it was not anchored.",
             ]
         );
+        assert_eq!(
+            import.rows[2].problems,
+            ["Anchor \"locked\" was not understood, so it was not anchored."]
+        );
+        assert!(import.rows[3].segment.anchor && import.rows[3].problems.is_empty());
         assert_eq!(import.skipped, ["Line 4 has no title."]);
     }
 

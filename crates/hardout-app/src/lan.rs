@@ -16,7 +16,7 @@ pub struct LanStatus {
     pub http_port: Option<u16>,
     pub osc_port: Option<u16>,
     pub pin_required: bool,
-    /// A separate view-only PIN is set for the crew page.
+    /// A separate PIN is set that opens only the view-only pages.
     pub crew_pin_set: bool,
     /// Non-loopback IPv4 addresses the venue can reach this machine on.
     pub addresses: Vec<String>,

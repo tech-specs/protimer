@@ -47,10 +47,10 @@
       <textarea use:focus readonly rows="4" placeholder="Paste here" onpaste={onPaste}
       ></textarea>
     {:else if result.rows.length === 0}
-      <p>No segments found. Each row needs at least a title and a duration.</p>
+      <p>No segments found. Each row needs a title.</p>
     {:else}
       <p class="muted">
-        {result.rows.length} segments, {fmtDuration(
+        {result.rows.length} {result.rows.length === 1 ? "segment" : "segments"}, {fmtDuration(
           result.rows.reduce((total, r) => total + r.segment.planned, 0),
         )} in total.
         {#if flagged}<strong class="warn">Check the highlighted rows.</strong>{/if}
@@ -109,19 +109,7 @@
 </div>
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
   .modal {
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 20px;
     width: min(760px, 90vw);
     max-height: 90vh;
     display: flex;

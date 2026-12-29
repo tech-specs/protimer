@@ -109,7 +109,8 @@
     <div class="muted small">
       View only, for an OBS browser source, a TV or a laptop.
       {#if status.pin_required}
-        Put the {status.crew_pin_set ? "crew" : "control"} PIN at the end in place of PIN.
+        Replace the word PIN at the end with your
+        {status.crew_pin_set ? "crew" : "control"} PIN.
       {/if}
     </div>
     <div class="row">
@@ -127,7 +128,7 @@
     <div class="row">
       <span class="muted">PIN</span>
       <input class="port" bind:value={pin} placeholder="none" maxlength="8" />
-      <label class="row" title="Opens the view-only crew page and nothing else">
+      <label class="row" title="Opens the view-only crew page and browser output, nothing else">
         <span class="muted">Crew PIN</span>
         <input
           class="port"

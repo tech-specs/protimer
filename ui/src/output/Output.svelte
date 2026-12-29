@@ -5,6 +5,7 @@
   // /output?layout=builtin.overlay&transparent=1#pin=1234
   // The PIN sits after the # because browsers never send that part anywhere.
   import Canvas from "../lib/render/Canvas.svelte";
+  import "../lib/render/overlays.css";
   import type { Layout, StateSnapshot, Theme } from "../lib/types";
 
   const params = new URLSearchParams(location.search);
@@ -24,7 +25,7 @@
   let looks: Looks | null = $state.raw(null);
   let snapshot: StateSnapshot | null = $state.raw(null);
   let live = $state(false);
-  let wasLive = $state(false);
+  let wasOnAir = $state(false);
   let status = $state("Connecting…");
   let flashing = $state(false);
   let lastRevs = "";
@@ -35,7 +36,10 @@
     return response;
   }
 
+  let loads = 0;
+
   async function loadLooks(): Promise<void> {
+    const mine = ++loads;
     const { theme, layouts } = (await (await get("/api/v1/output")).json()) as {
       theme: Theme;
       layouts: Layout[];
@@ -52,60 +56,69 @@
         .catch(() => null);
       if (blob) images.set(id, URL.createObjectURL(blob));
     }
-    looks?.images.forEach((url) => URL.revokeObjectURL(url));
+    // A newer load may have finished while this one waited for a big logo.
+    const stale = mine !== loads ? images : looks?.images;
+    stale?.forEach((url) => URL.revokeObjectURL(url));
+    if (mine !== loads) return;
     looks = layout ? { layout, theme, images } : null;
-    if (!layout) status = `There is no published layout “${layoutId}”.`;
+    if (layout) wasOnAir = true;
+    else status = `There is no published layout “${layoutId}”.`;
   }
 
-  function show(snap: StateSnapshot, ws: WebSocket) {
+  function show(snap: StateSnapshot, onFailure: () => void) {
     if (snapshot && live && snap.flash_seq > snapshot.flash_seq) {
       flashing = true;
       setTimeout(() => (flashing = false), 900);
     }
     snapshot = snap;
-    live = wasLive = true;
+    live = true;
     const revs = `${snap.theme_rev}:${snap.layout_rev}`;
     if (revs !== lastRevs) {
       lastRevs = revs;
-      loadLooks().catch(() => ws.close());
+      loadLooks().catch(onFailure);
     }
   }
 
   function connect() {
     const ws = new WebSocket(`ws://${location.host}/ws/v1/output`);
-    let retryMs = 1000;
     let silence: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
     // The app may have restarted with another show: ask for the looks again.
     lastRevs = "";
 
-    const refuse = (why: string) => {
+    const retry = (why: string, afterMs: number) => {
+      if (done) return;
+      done = true;
+      clearTimeout(silence);
       status = why;
-      retryMs = 10_000;
+      live = false;
       ws.close();
+      setTimeout(connect, afterMs);
     };
+    const lost = () => retry("Connection lost. Reconnecting…", 1000);
+    const refused = (why: string) => retry(why, 10_000);
+    // A dead network does not close the socket by itself, and a frozen
+    // countdown is worse than none.
+    const expectMore = () => {
+      clearTimeout(silence);
+      silence = setTimeout(lost, SILENCE_MS);
+    };
+
+    ws.onclose = lost;
     ws.onmessage = (e) => {
+      if (done) return;
+      expectMore();
       const msg = JSON.parse(e.data);
       if (msg.type === "auth_required") {
         if (pin) ws.send(JSON.stringify({ type: "authenticate", pin }));
-        else refuse("This output needs a PIN. Add #pin= and the crew PIN to the address.");
+        else refused("This output needs a PIN. Add #pin= and the crew PIN to the address.");
       } else if (msg.type === "auth_failed") {
-        refuse("Wrong PIN. Check the end of the address.");
+        refused("Wrong PIN. Check the end of the address.");
       } else if (msg.type === undefined) {
-        clearTimeout(silence);
-        silence = setTimeout(() => {
-          // A frozen countdown is worse than none.
-          live = false;
-          ws.close();
-        }, SILENCE_MS);
-        show(msg, ws);
+        show(msg, lost);
       }
     };
-    ws.onclose = () => {
-      clearTimeout(silence);
-      if (live || retryMs === 1000) status = "Connection lost. Reconnecting…";
-      live = false;
-      setTimeout(connect, retryMs);
-    };
+    expectMore();
   }
   document.documentElement.style.background = transparent ? "transparent" : "#000";
   connect();
@@ -115,6 +128,8 @@
   <!-- Over a camera picture, blackout means "nothing", not a black frame, and
        a white flash would hit the audience instead of the speaker. -->
   {#if !(transparent && snapshot.blackout)}
+    <!-- Drawn afresh for new looks, or a logo that once failed to load would
+         stay missing. -->
     {#key looks}
       <Canvas
         layout={looks.layout}
@@ -131,24 +146,13 @@
   {#if !transparent && flashing}
     <div class="overlay flash"></div>
   {/if}
-{:else if !(transparent && wasLive)}
+{:else if !(transparent && wasOnAir)}
   <!-- Setup trouble has to be readable, but once an overlay has been on air
        it goes blank rather than put a message on the stream. -->
   <div class="overlay status">{status}</div>
 {/if}
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-  }
-  .blackout {
-    background: #000;
-  }
-  .flash {
-    background: #fff;
-    animation: fade 900ms ease-out forwards;
-  }
   .status {
     display: flex;
     align-items: center;
@@ -158,13 +162,5 @@
     background: #000;
     color: #bbb;
     font: 600 3vw system-ui, sans-serif;
-  }
-  @keyframes fade {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
   }
 </style>

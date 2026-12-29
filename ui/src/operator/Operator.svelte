@@ -198,7 +198,9 @@
   }
 
   // Cells copied from a spreadsheet are tab-separated: pasting them anywhere
-  // but a text field opens the import preview.
+  // but a text field opens the import preview. Adapted from the paste handler
+  // in ProTimer by Srdjan Kotarlic (MIT, see THIRD_PARTY_NOTICES.md):
+  // https://github.com/srdjankotarlic/protimer/blob/ce2daafa75589d20635a2c89bf0866a2952cdc52/controller.html#L2732-L2738
   async function onPaste(e: ClipboardEvent) {
     const field = document.activeElement;
     if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return;
@@ -572,19 +574,7 @@
     align-items: center;
     justify-content: center;
   }
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
   .modal {
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 20px;
     max-width: 480px;
   }
   .modal h3 {

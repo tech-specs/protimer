@@ -1,5 +1,6 @@
 <script lang="ts">
   import Canvas from "../lib/render/Canvas.svelte";
+  import "../lib/render/overlays.css";
   import {
     assetUrl,
     dispatch,
@@ -115,17 +116,6 @@
 {/if}
 
 <style>
-  .overlay {
-    position: fixed;
-    inset: 0;
-  }
-  .blackout {
-    background: #000;
-  }
-  .flash {
-    background: #fff;
-    animation: fade 900ms ease-out forwards;
-  }
   .identify {
     background: rgba(0, 0, 0, 0.85);
     color: #fff;
@@ -135,13 +125,5 @@
     font-size: 40vh;
     font-weight: 800;
     font-family: system-ui, sans-serif;
-  }
-  @keyframes fade {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
   }
 </style>

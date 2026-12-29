@@ -123,7 +123,8 @@ crates/hardout-persist    .hardout container, CSV, autosave/recovery (all disk I
 crates/hardout-server     axum HTTP/WS + OSC LAN control.
 crates/hardout-app        Tauri 2 shell: engine actor, IPC commands, windows.
 ui/                       Svelte 5 + Vite multi-page frontend:
-                          operator console, layout editor, display renderer.
+                          operator console, layout editor, display renderer,
+                          browser output.
 ```
 
 ## Building
@@ -157,7 +158,7 @@ launch with `WEBKIT_DISABLE_COMPOSITING_MODE=1` as a troubleshooting flag.
 
 ## Credits
 
-The end-of-time bell and spreadsheet paste are adapted from
+The timing of the end-of-time bell and the spreadsheet paste are adapted from
 [ProTimer](https://github.com/srdjankotarlic/protimer) by Srdjan Kotarlic
 (MIT), which also inspired the browser output. The full list and license text are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

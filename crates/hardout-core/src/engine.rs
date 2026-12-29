@@ -151,7 +151,6 @@ impl Engine {
             | LoadProject { .. } => {
                 Some("structural change blocked while Show Mode is armed — exit Show Mode first")
             }
-            SetTimeUpBell { .. } => None,
             // Draft save / discard never mutates live outputs.
             UpsertLayout { .. } | DiscardLayoutDraft { .. } => None,
             _ => None,

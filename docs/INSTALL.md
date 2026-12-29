@@ -68,6 +68,11 @@ except glibc.
 RHEL 9 is not supported: it has neither WebKitGTK 4.1 nor a recent enough
 glibc.
 
+The end-of-time bell plays through the system's GStreamer plugins. The AppImage
+does not carry its own, so on some distributions it can stay silent. Press
+**Test** next to the bell setting before the show; if you hear nothing, install
+the deb or rpm instead.
+
 ## Show-machine notes
 
 - HardOut is fully offline: no account, no cloud, no update phone-home.
