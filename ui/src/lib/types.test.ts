@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Command, CrewView, Layout, Project, StateSnapshot, Theme } from "./types";
 import { fmtShowDayTime, fmtTimeOfDay, parseTimeOfDay } from "./format";
 
-const FIXTURES = join(__dirname, "../../../crates/protimer-core/tests/fixtures/wire");
+const FIXTURES = join(__dirname, "../../../crates/hardout-core/tests/fixtures/wire");
 
 function load<T>(name: string): T {
   return JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), "utf8")) as T;

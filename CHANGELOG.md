@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes to ProTimer. Versions follow [Semantic Versioning](https://semver.org/).
+Notable changes to HardOut. Versions follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
@@ -24,10 +24,17 @@ The first packaged release, for Windows, macOS and Linux.
 - Messages to stage, blackout and flash.
 - Show Mode, which blocks structural edits during a show, runs a preflight
   check before arming, and keeps the machine awake.
-- CSV rundown import and export, `.ptshow` project files, autosave, and crash
+- CSV rundown import and export, `.hardout` project files, autosave, and crash
   recovery.
 - Optional LAN control by browser, HTTP, WebSocket and OSC, off by default.
   See [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md).
+
+### Renamed
+
+- ProTimer is now HardOut. Coming from a development build, uninstall it first:
+  HardOut installs as a separate app. OSC addresses now start with `/hardout`,
+  the PIN header is `X-HardOut-Pin`, and environment variables start with
+  `HARDOUT_`. Shows are saved as `.hardout`; older `.ptshow` files still open.
 
 ### Fixed since the 0.1.0 development builds
 
@@ -46,7 +53,7 @@ Timing and data:
 
 Operator console:
 
-- If the operator window is closed while an output is open, launching ProTimer
+- If the operator window is closed while an output is open, launching HardOut
   again brings the window back.
 - A failed save, open or import now shows an error.
 - After a failed open, Save no longer overwrites the file that failed to open.
@@ -71,5 +78,5 @@ Security:
 - Under the fixed-schedule policy, the difference is measured against the
   segment's scheduled end. A segment that starts on time reads as ahead by its
   full length and counts down to zero.
-- ProTimer does not reopen the last project at launch, so
-  `PROTIMER_AUTO_OPEN=1` opens only the default project's output.
+- HardOut does not reopen the last project at launch, so
+  `HARDOUT_AUTO_OPEN=1` opens only the default project's output.

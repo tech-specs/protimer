@@ -1694,6 +1694,65 @@ dependencies = [
 ]
 
 [[package]]
+name = "hardout-app"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "hardout-core",
+ "hardout-persist",
+ "hardout-server",
+ "local-ip-address",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-single-instance",
+ "tokio",
+]
+
+[[package]]
+name = "hardout-core"
+version = "0.2.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "hardout-persist"
+version = "0.2.0"
+dependencies = [
+ "csv",
+ "hardout-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "hardout-server"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "hardout-core",
+ "rosc",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "uuid",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3013,65 +3072,6 @@ dependencies = [
  "rusty-fork",
  "tempfile",
  "unarray",
-]
-
-[[package]]
-name = "protimer-app"
-version = "0.2.0"
-dependencies = [
- "chrono",
- "dirs",
- "local-ip-address",
- "protimer-core",
- "protimer-persist",
- "protimer-server",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-single-instance",
- "tokio",
-]
-
-[[package]]
-name = "protimer-core"
-version = "0.2.0"
-dependencies = [
- "proptest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "protimer-persist"
-version = "0.2.0"
-dependencies = [
- "csv",
- "protimer-core",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "zip",
-]
-
-[[package]]
-name = "protimer-server"
-version = "0.2.0"
-dependencies = [
- "axum",
- "futures-util",
- "protimer-core",
- "rosc",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "uuid",
 ]
 
 [[package]]

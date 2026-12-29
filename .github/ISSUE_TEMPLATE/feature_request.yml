@@ -16,7 +16,7 @@ body:
       label: How does this come up in a real show?
       description: >
         Give a concrete scenario — the type of event, the role of the person
-        operating ProTimer, and the point in the show where this matters.
+        operating HardOut, and the point in the show where this matters.
         Real-world grounding helps enormously when scoping and prioritising.
     validations:
       required: true

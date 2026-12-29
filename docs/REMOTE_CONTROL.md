@@ -1,15 +1,15 @@
 # Remote control: HTTP, WebSocket and OSC
 
-ProTimer can be driven from a phone, a script, Bitfocus Companion or a Stream
+HardOut can be driven from a phone, a script, Bitfocus Companion or a Stream
 Deck. The control server is **off by default**. Start it from **LAN Remote ·
 OSC** in the operator console, or at launch with environment variables:
 
 | Variable | Effect |
 |---|---|
-| `PROTIMER_LAN_PORT=4590` | Start HTTP/WebSocket on this port. Required for the others. |
-| `PROTIMER_OSC_PORT=4591` | Also listen for OSC on this UDP port. |
-| `PROTIMER_LAN_PIN=1234` | Require this PIN from HTTP and WebSocket clients. |
-| `PROTIMER_LAN_CREW_PIN=5678` | A second PIN that opens only the [crew page](#crew-page). Needs `PROTIMER_LAN_PIN`, and must differ from it. |
+| `HARDOUT_LAN_PORT=4590` | Start HTTP/WebSocket on this port. Required for the others. |
+| `HARDOUT_OSC_PORT=4591` | Also listen for OSC on this UDP port. |
+| `HARDOUT_LAN_PIN=1234` | Require this PIN from HTTP and WebSocket clients. |
+| `HARDOUT_LAN_CREW_PIN=5678` | A second PIN that opens only the [crew page](#crew-page). Needs `HARDOUT_LAN_PIN`, and must differ from it. |
 
 It listens on every network interface of the machine. **Without a PIN, anyone
 who can reach the port can run the show, and OSC never has a PIN.** Keep it on
@@ -54,11 +54,11 @@ The page updates every two seconds and says so when it loses its connection.
 | `POST /api/v1/command` | Run one command |
 
 `/api/state` and `/api/command` are aliases kept for existing button mappings.
-If a PIN is set, send it in the `X-ProTimer-Pin` header.
+If a PIN is set, send it in the `X-HardOut-Pin` header.
 
 ```sh
 curl -X POST http://192.168.1.50:4590/api/v1/command \
-  -H 'X-ProTimer-Pin: 1234' \
+  -H 'X-HardOut-Pin: 1234' \
   -d '{"type":"adjust_timer","delta_ms":60000,"id":"button-7"}'
 ```
 
@@ -114,7 +114,7 @@ Connect to `ws://<machine-ip>:4590/ws/v1` (`/ws` is an alias).
 1. If a PIN is set, the server sends `{"type":"auth_required"}`. Reply with
    `{"type":"authenticate","pin":"1234"}` within 10 seconds. There is one
    attempt per connection. Clients that can set headers may send
-   `X-ProTimer-Pin` with the upgrade request instead.
+   `X-HardOut-Pin` with the upgrade request instead.
 2. The server sends `{"type":"authenticated"}`, then the current state, then a
    new state whenever something changes (about 10 per second while a clock
    runs). A slow client skips to the newest state.
@@ -158,17 +158,17 @@ be integers or floats.
 
 | Address | Arguments |
 |---|---|
-| `/protimer/timer/start`, `/pause`, `/toggle`, `/reset` | |
-| `/protimer/timer/adjust` | seconds (negative removes time) |
-| `/protimer/cue/next`, `/protimer/cue/prev` | |
-| `/protimer/cue/jump` | index (first segment is 0) |
-| `/protimer/trt/start`, `/pause`, `/reset` | |
-| `/protimer/message/set` | text, optional flash (0 or 1), optional auto-clear seconds |
-| `/protimer/message/preset` | preset number, 1 to 9 |
-| `/protimer/message/clear` | |
-| `/protimer/display/blackout` | 0 or 1 |
-| `/protimer/display/flash` | |
+| `/hardout/timer/start`, `/pause`, `/toggle`, `/reset` | |
+| `/hardout/timer/adjust` | seconds (negative removes time) |
+| `/hardout/cue/next`, `/hardout/cue/prev` | |
+| `/hardout/cue/jump` | index (first segment is 0) |
+| `/hardout/trt/start`, `/pause`, `/reset` | |
+| `/hardout/message/set` | text, optional flash (0 or 1), optional auto-clear seconds |
+| `/hardout/message/preset` | preset number, 1 to 9 |
+| `/hardout/message/clear` | |
+| `/hardout/display/blackout` | 0 or 1 |
+| `/hardout/display/flash` | |
 
 The limits and the Show Mode rule above apply here too. OSC has no reply, so a
 refused message is dropped silently; check the activity log in the operator
-console. ProTimer does not send OSC.
+console. HardOut does not send OSC.

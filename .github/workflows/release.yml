@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(grep -o '"version": "[^"]*"' crates/protimer-app/tauri.conf.json | head -1 | cut -d'"' -f4)
+          VER=$(grep -o '"version": "[^"]*"' crates/hardout-app/tauri.conf.json | head -1 | cut -d'"' -f4)
           TAG="${GITHUB_REF_NAME#v}"
           if [ "$VER" != "$TAG" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match tauri.conf.json version ${VER} — bump the version before tagging (see docs/RELEASING.md)"
@@ -102,12 +102,12 @@ jobs:
 
       - name: Build bundles (Linux)
         if: matrix.name == 'linux'
-        working-directory: crates/protimer-app
+        working-directory: crates/hardout-app
         run: cargo tauri build --bundles deb,rpm,appimage
 
       - name: Build bundles (Windows standard MSI + NSIS)
         if: matrix.name == 'windows'
-        working-directory: crates/protimer-app
+        working-directory: crates/hardout-app
         run: cargo tauri build --bundles msi,nsis
 
       # Both MSI builds write to the same bundle dir — set the standard one
@@ -117,25 +117,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./crates/protimer-app/tauri.conf.json').version")
+          VER=$(node -p "require('./crates/hardout-app/tauri.conf.json').version")
           mkdir -p dist
-          cp target/release/bundle/msi/*.msi "dist/ProTimer_${VER}_x64.msi"
+          cp target/release/bundle/msi/*.msi "dist/HardOut_${VER}_x64.msi"
 
       - name: Build offline MSI (embedded WebView2, air-gapped rigs)
         if: matrix.name == 'windows'
-        working-directory: crates/protimer-app
+        working-directory: crates/hardout-app
         run: cargo tauri build --config tauri.offline.conf.json --bundles msi
 
       - name: Build bundles (macOS universal DMG)
         if: matrix.name == 'macos'
-        working-directory: crates/protimer-app
+        working-directory: crates/hardout-app
         run: cargo tauri build --target universal-apple-darwin --bundles dmg
 
       - name: Stage assets with deterministic names
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(node -p "require('./crates/protimer-app/tauri.conf.json').version")
+          VER=$(node -p "require('./crates/hardout-app/tauri.conf.json').version")
           mkdir -p dist
           stage() { # stage <glob> <dest-name>
             src=$(ls $1 2>/dev/null | head -1) || true
@@ -145,19 +145,19 @@ jobs:
           }
           case "${{ matrix.name }}" in
             linux)
-              stage "target/release/bundle/deb/*.deb"           "ProTimer_${VER}_amd64.deb"
-              stage "target/release/bundle/rpm/*.rpm"           "ProTimer_${VER}_x86_64.rpm"
-              stage "target/release/bundle/appimage/*.AppImage" "ProTimer_${VER}_amd64.AppImage"
+              stage "target/release/bundle/deb/*.deb"           "HardOut_${VER}_amd64.deb"
+              stage "target/release/bundle/rpm/*.rpm"           "HardOut_${VER}_x86_64.rpm"
+              stage "target/release/bundle/appimage/*.AppImage" "HardOut_${VER}_amd64.AppImage"
               ;;
             windows)
               # Standard MSI was set aside into dist/ before the offline
               # build overwrote the bundle dir; what's there now IS offline.
-              [ -f "dist/ProTimer_${VER}_x64.msi" ] || { echo "MISSING standard MSI"; exit 1; }
-              stage "target/release/bundle/msi/*.msi"           "ProTimer_${VER}_x64_offline.msi"
-              stage "target/release/bundle/nsis/*-setup.exe"    "ProTimer_${VER}_x64-setup.exe"
+              [ -f "dist/HardOut_${VER}_x64.msi" ] || { echo "MISSING standard MSI"; exit 1; }
+              stage "target/release/bundle/msi/*.msi"           "HardOut_${VER}_x64_offline.msi"
+              stage "target/release/bundle/nsis/*-setup.exe"    "HardOut_${VER}_x64-setup.exe"
               ;;
             macos)
-              stage "target/universal-apple-darwin/release/bundle/dmg/*.dmg" "ProTimer_${VER}_universal.dmg"
+              stage "target/universal-apple-darwin/release/bundle/dmg/*.dmg" "HardOut_${VER}_universal.dmg"
               ;;
           esac
           ls -la dist/
@@ -220,7 +220,7 @@ jobs:
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           draft: true
-          name: ProTimer ${{ github.ref_name }}
+          name: HardOut ${{ github.ref_name }}
           files: dist/*
           body: |
             ## Downloads
@@ -231,12 +231,12 @@ jobs:
 
             | Platform | File | Notes |
             |---|---|---|
-            | Windows 10/11 | `ProTimer_*_x64.msi` | Standard installer (needs internet once for WebView2) |
-            | Windows 10/11 | `ProTimer_*_x64-setup.exe` | NSIS installer, per-user install |
-            | Windows (air-gapped) | `ProTimer_*_x64_offline.msi` | WebView2 runtime embedded — no internet required |
-            | macOS 10.15+ (Intel + Apple Silicon) | `ProTimer_*_universal.dmg` | Needs a one-time approval on first launch |
-            | Debian 12+ / Ubuntu 22.04+ | `ProTimer_*_amd64.deb` | `sudo apt install ./ProTimer_*_amd64.deb` |
-            | Fedora / RHEL 10 (needs EPEL) | `ProTimer_*_x86_64.rpm` | `sudo dnf install ./ProTimer_*_x86_64.rpm` |
-            | Other Linux (glibc 2.35+) | `ProTimer_*_amd64.AppImage` | `chmod +x`, then run |
+            | Windows 10/11 | `HardOut_*_x64.msi` | Standard installer (needs internet once for WebView2) |
+            | Windows 10/11 | `HardOut_*_x64-setup.exe` | NSIS installer, per-user install |
+            | Windows (air-gapped) | `HardOut_*_x64_offline.msi` | WebView2 runtime embedded — no internet required |
+            | macOS 10.15+ (Intel + Apple Silicon) | `HardOut_*_universal.dmg` | Needs a one-time approval on first launch |
+            | Debian 12+ / Ubuntu 22.04+ | `HardOut_*_amd64.deb` | `sudo apt install ./HardOut_*_amd64.deb` |
+            | Fedora / RHEL 10 (needs EPEL) | `HardOut_*_x86_64.rpm` | `sudo dnf install ./HardOut_*_x86_64.rpm` |
+            | Other Linux (glibc 2.35+) | `HardOut_*_amd64.AppImage` | `chmod +x`, then run |
 
             Verify downloads against `SHA256SUMS.txt`.

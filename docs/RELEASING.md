@@ -1,4 +1,4 @@
-# Releasing ProTimer
+# Releasing HardOut
 
 Maintainer checklist. Releases are tag-driven and land as **drafts** — a
 human always reviews and clicks Publish.
@@ -7,7 +7,7 @@ human always reviews and clicks Publish.
 
 Keep these identical:
 
-- `crates/protimer-app/tauri.conf.json` → `"version"` (the tag is checked
+- `crates/hardout-app/tauri.conf.json` → `"version"` (the tag is checked
   against this one)
 - `Cargo.toml` (workspace) → `[workspace.package] version`, then run
   `cargo check --workspace` to update `Cargo.lock`
@@ -33,9 +33,9 @@ The `Release` workflow builds every bundle:
 
 | Platform | Assets |
 |---|---|
-| Linux | `ProTimer_<v>_amd64.deb`, `ProTimer_<v>_x86_64.rpm`, `ProTimer_<v>_amd64.AppImage` |
-| Windows | `ProTimer_<v>_x64.msi`, `ProTimer_<v>_x64-setup.exe`, `ProTimer_<v>_x64_offline.msi` (WebView2 embedded) |
-| macOS | `ProTimer_<v>_universal.dmg` (Intel + Apple Silicon) |
+| Linux | `HardOut_<v>_amd64.deb`, `HardOut_<v>_x86_64.rpm`, `HardOut_<v>_amd64.AppImage` |
+| Windows | `HardOut_<v>_x64.msi`, `HardOut_<v>_x64-setup.exe`, `HardOut_<v>_x64_offline.msi` (WebView2 embedded) |
+| macOS | `HardOut_<v>_universal.dmg` (Intel + Apple Silicon) |
 
 plus `SHA256SUMS.txt`, and creates a **draft** GitHub Release with the
 install matrix in the body.
@@ -54,7 +54,7 @@ only, no release).
 
 The offline MSI is almost entirely Microsoft's WebView2 runtime (about 280 MB
 in December 2026; the app itself is about 6 MB), so its size follows Microsoft's
-releases. Growth in ProTimer shows up in the standard installers.
+releases. Growth in HardOut shows up in the standard installers.
 
 Warnings fire above target; treat a new warning as a regression to explain
 in the release notes or fix before publishing.

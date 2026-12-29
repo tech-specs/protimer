@@ -1,4 +1,4 @@
-// Hand-written mirrors of the Rust wire types (protimer-core). The contract
+// Hand-written mirrors of the Rust wire types (hardout-core). The contract
 // is enforced two-sided: cargo test writes golden JSON fixtures, and
 // types.test.ts parses them against these shapes.
 
