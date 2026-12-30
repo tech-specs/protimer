@@ -360,13 +360,13 @@
         <h3>Recover interrupted show?</h3>
         {#if recovery.has_runtime}
           <p class="muted">
-            The last session did not end cleanly. A show was in progress
+            An earlier session did not end cleanly. A show was in progress
             (autosaved at {fmtClock(recovery.wall_ms)},
             {fmtTimer(recovery.downtime_ms)} ago).
           </p>
         {:else}
           <p class="muted">
-            The last session did not end cleanly. The show project can be
+            An earlier session did not end cleanly. The show project can be
             restored, but no consistent timer checkpoint was found — clocks
             and cue position will start fresh.
           </p>
