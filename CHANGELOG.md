@@ -61,7 +61,9 @@ The first packaged release, for Windows, macOS and Linux.
 - ProTimer is now HardOut. Coming from a development build, uninstall it first:
   HardOut installs as a separate app. OSC addresses now start with `/hardout`,
   the PIN header is `X-HardOut-Pin`, and environment variables start with
-  `HARDOUT_`. Shows are saved as `.hardout`; older `.ptshow` files still open.
+  `HARDOUT_`. Shows are saved as `.hardout`; older `.ptshow` files still open,
+  and a show interrupted by a crash in a development build is still offered for
+  recovery.
 
 ### Fixed since the 0.1.0 development builds
 
