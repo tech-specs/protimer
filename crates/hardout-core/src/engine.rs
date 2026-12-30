@@ -28,7 +28,7 @@ pub struct RuntimeState {
     /// show does not get back the overrun a hard anchor already settled.
     /// Absent in checkpoints written before this field existed.
     #[serde(default)]
-    pub anchor_baseline: usize,
+    pub anchor_baseline: Option<usize>,
     pub timer_accumulated_ms: u64,
     pub timer_adjustment_ms: i64,
     pub timer_was_running: bool,
@@ -768,7 +768,7 @@ impl Engine {
             current_index: self.current_index,
             current_segment_id: self.current_segment().map(|s| s.id),
             runs: self.ledger.clone(),
-            anchor_baseline: self.anchor_baseline,
+            anchor_baseline: Some(self.anchor_baseline),
             timer_accumulated_ms: self.timer.elapsed(now).as_millis() as u64,
             timer_adjustment_ms: self.timer.adjustment_ms(),
             timer_was_running: self.timer.is_running(),
@@ -798,7 +798,18 @@ impl Engine {
                 .current_index
                 .filter(|&i| i < self.project.rundown.segments.len()));
         self.ledger = rs.runs.clone();
-        self.anchor_baseline = rs.anchor_baseline.min(self.ledger.len());
+        // Every entry of a cue leaves a run, so without a recorded baseline it
+        // is the last run of a hard anchor.
+        self.anchor_baseline = rs
+            .anchor_baseline
+            .or_else(|| {
+                self.ledger.iter().rposition(|run| {
+                    let index = self.project.rundown.index_of(run.segment_id);
+                    index.is_some_and(|i| self.project.rundown.segments[i].is_hard_anchor())
+                })
+            })
+            .unwrap_or(0)
+            .min(self.ledger.len());
         // Re-link the live run; a Live entry whose segment no longer matches
         // the restored cue is closed as abandoned — never a dangling fact.
         self.live_run = None;

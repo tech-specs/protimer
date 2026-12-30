@@ -1156,10 +1156,17 @@ fn crash_recovery_keeps_the_anchor_baseline() {
     e.apply(Command::NextCue, c.now()); // Lunch — back on schedule
     assert_eq!(e.diff_ms(c.now()), 0);
 
-    let rs = e.export_runtime(c.now(), 0);
     // Through JSON, as the checkpoint is.
-    let rs = serde_json::from_str(&serde_json::to_string(&rs).unwrap()).unwrap();
-    let mut restored = Engine::new(p);
-    restored.restore_runtime(&rs, Duration::ZERO);
-    assert_eq!(restored.diff_ms(c.now()), 0);
+    let checkpoint = serde_json::to_value(e.export_runtime(c.now(), 0)).unwrap();
+    // Builds from before 0.2.0 did not record the baseline.
+    let mut older = checkpoint.clone();
+    older.as_object_mut().unwrap().remove("anchor_baseline");
+    for checkpoint in [checkpoint, older] {
+        let mut restored = Engine::new(p.clone());
+        restored.restore_runtime(
+            &serde_json::from_value(checkpoint.clone()).unwrap(),
+            Duration::ZERO,
+        );
+        assert_eq!(restored.diff_ms(c.now()), 0, "{checkpoint}");
+    }
 }
