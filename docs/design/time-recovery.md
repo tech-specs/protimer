@@ -55,10 +55,12 @@ crew page they already have open, after entering the lead PIN.
   standing by, or one marked **Protected** in the rundown. An anchor keeps its
   start time.
 - **How far:** whole minutes, and never below 5 minutes. Items of 5 minutes or
-  less are left alone. A person adjusting by hand may go down to 1.
+  less are not trimmed, though a short one may be suggested for dropping. A
+  person adjusting by hand may go down to 1.
 - **Trim evenly** shares the cut in proportion to length. **Fewest changes**
   takes it from the longest item first. **Drop one** removes the shortest item
-  that is enough by itself, and is offered only if there is one.
+  that is enough by itself, and is offered only if there is one. When several
+  fixed times will be missed, it drops one item for each.
 - If the cuts allowed cannot win back everything, the option says how many
   minutes are still missing. Options that come out the same are shown once.
 - **Dropped** items stay in the rundown, struck through. Next and Prev pass
@@ -75,7 +77,8 @@ crew page they already have open, after entering the lead PIN.
 - **No stale choices.** If the show has moved on since the options were worked
   out, applying is refused with "The show moved on. Look at the new options."
 - **Allowed in Show Mode.** This is the one edit to the rundown Show Mode
-  permits, because that is when it is needed. It always asks to confirm.
+  permits, because that is when it is needed. It always asks to confirm, Undo
+  included.
 - **One request at a time.** It lapses when the show moves on and is not kept
   across a restart.
 
@@ -119,5 +122,5 @@ little more and avoids two ways of quietly getting a live show wrong.
 ## Choices made
 
 1. The lead's pick needs the operator's OK unless the setting says otherwise.
-2. Nothing is cut below 5 minutes automatically.
+2. Nothing is trimmed below 5 minutes automatically.
 3. The item standing by next is not cut.

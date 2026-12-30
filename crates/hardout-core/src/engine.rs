@@ -558,13 +558,13 @@ impl Engine {
                 }
                 ev
             }
-            DeclineRecovery => match &mut self.request {
-                Some(r) if r.status == RequestStatus::Waiting => {
-                    r.status = RequestStatus::Declined;
+            DeclineRecovery => {
+                if self.answer_request(RequestStatus::Declined) {
                     vec![Event::RecoveryDeclined]
+                } else {
+                    vec![]
                 }
-                _ => vec![],
-            },
+            }
             UndoRecovery => {
                 let ahead = self.first_ahead();
                 let rundown = &mut self.project.rundown;
@@ -728,15 +728,16 @@ impl Engine {
         }
         if rundown_changed || events.iter().any(|e| matches!(e, Event::CueChanged { .. })) {
             self.plan_stamp = Uuid::new_v4();
-            if let Some(r) = &mut self.request {
-                if r.status == RequestStatus::Waiting {
-                    r.status = RequestStatus::Lapsed;
-                }
-            }
+            self.answer_request(RequestStatus::Lapsed);
         }
         events.extend(self.check_time_up(now));
         events.extend(self.check_phase(now));
         events
+    }
+
+    /// Changes with the project, whichever command changed it.
+    pub fn doc_rev(&self) -> u32 {
+        self.doc_rev
     }
 
     /// Index of the first segment that has not had its turn.
@@ -748,6 +749,15 @@ impl Engine {
         self.request
             .as_ref()
             .is_some_and(|r| r.status == RequestStatus::Waiting)
+    }
+
+    /// False if no request was waiting.
+    fn answer_request(&mut self, answer: RequestStatus) -> bool {
+        let waiting = self.request_waiting();
+        if let Some(r) = self.request.as_mut().filter(|_| waiting) {
+            r.status = answer;
+        }
+        waiting
     }
 
     fn check_recovery(&self, stamp: Uuid, cuts: &[Cut]) -> Result<(), String> {
@@ -762,15 +772,12 @@ impl Engine {
 
     /// Make cuts that [`Engine::check_recovery`] has passed.
     fn apply_cuts(&mut self, cuts: Vec<Cut>) -> Vec<Event> {
-        if let Some(r) = &mut self.request {
-            if r.status == RequestStatus::Waiting {
-                r.status = if r.cuts == cuts {
-                    RequestStatus::Accepted
-                } else {
-                    RequestStatus::Declined
-                };
-            }
-        }
+        let as_asked = self.request.as_ref().is_some_and(|r| r.cuts == cuts);
+        self.answer_request(if as_asked {
+            RequestStatus::Accepted
+        } else {
+            RequestStatus::Declined
+        });
         self.uncut.clear();
         for cut in &cuts {
             let Some(i) = self.project.rundown.index_of(cut.id) else {

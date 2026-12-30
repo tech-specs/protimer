@@ -575,8 +575,11 @@ async fn a_lead_can_try_numbers_and_ask_for_them() {
     assert_eq!(goals[0].over_ms, 120_000);
     cut.planned = Duration::from_secs(1);
     let body = serde_json::json!({ "cuts": [cut] }).to_string();
-    let (status, _) = http_post_with(addr, "/api/v1/recovery/preview", &body, LEAD).await;
+    let (status, reply) = http_post_with(addr, "/api/v1/recovery/preview", &body, LEAD).await;
     assert_eq!(status, 409);
+    let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(reply["status"], "rejected");
+    assert!(reply["reason"].as_str().unwrap().contains("shorter"));
 
     // Asking reaches the engine as a request, never as a change.
     let mut cmd_rx = cmd_rx;

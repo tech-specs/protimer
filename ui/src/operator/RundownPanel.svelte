@@ -7,6 +7,7 @@
     parseDuration,
     parseTimeOfDay,
   } from "../lib/format";
+  import { editedLength } from "../lib/recovery";
   import type { Segment, SegmentRun, StateSnapshot } from "../lib/types";
   import { invoke } from "@tauri-apps/api/core";
   import type { Snippet } from "svelte";
@@ -111,15 +112,9 @@
 
   function commitEdit() {
     if (!editing || !editTitle.trim()) return;
-    // Cuts may have been made while the form was open: keep those, unless the
-    // length was edited here. That makes a new plan.
     const existing = segments.find((s) => s.id === editing!.id);
     const base = existing ?? editing;
     const typed = parseDuration(editDuration) ?? editing.planned;
-    const planned =
-      typed === editing.planned
-        ? { planned: base.planned, original_planned: base.original_planned }
-        : { planned: typed, original_planned: null };
     // An unparseable time clears the schedule rather than guessing at it;
     // an anchor without a time is meaningless, so it can't survive either.
     const scheduled_start = parseTimeOfDay(editStart);
@@ -127,7 +122,7 @@
       type: "upsert_segment",
       segment: {
         ...base,
-        ...planned,
+        ...editedLength(editing, base, typed),
         title: editTitle.trim(),
         presenter: editPresenter.trim(),
         notes: editNotes.trim(),

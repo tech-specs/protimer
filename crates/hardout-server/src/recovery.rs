@@ -79,7 +79,10 @@ pub(crate) async fn preview(
     };
     match (state.recovery.preview)(&wanted.cuts) {
         Ok(goals) => axum::Json(goals).into_response(),
-        Err(reason) => (StatusCode::CONFLICT, reason).into_response(),
+        Err(reason) => {
+            let body = serde_json::json!({ "status": "rejected", "reason": reason });
+            (StatusCode::CONFLICT, axum::Json(body)).into_response()
+        }
     }
 }
 

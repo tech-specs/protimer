@@ -206,7 +206,9 @@ The fields most integrations need:
 `GET /api/v1/crew` returns `show`, `now_ms`, `timer`, `late_ms`,
 `planned_end_ms`, `expected_end_ms` and `items`. Each item has a `status`
 (`past`, `standby`, `live` or `upcoming`), `planned_start_ms`,
-`expected_start_ms`, `expected_end_ms` and `cut_needed_ms`. Times are
+`expected_start_ms`, `expected_end_ms` and `cut_needed_ms`. Its length is
+`planned_ms`, and `original_ms` is what the plan said before it was cut to get
+back on time. An item with `dropped` set has no expected times. Times are
 milliseconds since midnight on the show day, so 02:30 the next morning is
 `95400000`. A time that is unknown or no longer applies is null.
 
@@ -227,7 +229,8 @@ milliseconds since midnight on the show day, so 02:30 the next morning is
 A cut is `{"id":"…","planned_ms":1680000,"dropped":false}`, where `planned_ms`
 is the new length.
 
-- `preview` takes `{"cuts":[…]}`, returns the `goals` and changes nothing.
+- `preview` takes `{"cuts":[…]}`, returns the `goals` and changes nothing. It
+  answers 409 with a `reason` if these cuts cannot be made.
 - `request` takes `{"stamp":"…","cuts":[…],"by":"Dana"}`; `by` is optional. It
   returns the updated view, or 409 with a `reason` if the show has moved on or
   another request is waiting.

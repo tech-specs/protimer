@@ -135,6 +135,7 @@ impl ServerState {
 pub struct ServerHandle {
     pub http_addr: SocketAddr,
     pub osc_addr: Option<SocketAddr>,
+    pub pin_required: bool,
     pub lead_pin_set: bool,
     pub crew_pin_set: bool,
     stop_tx: watch::Sender<bool>,
@@ -170,6 +171,7 @@ pub async fn start(
 ) -> std::io::Result<ServerHandle> {
     cfg.check_pins()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let pin_required = cfg.pin.is_some();
     let lead_pin_set = cfg.lead_pin.is_some();
     let crew_pin_set = cfg.crew_pin.is_some();
     let (stop_tx, stopped) = watch::channel(false);
@@ -232,6 +234,7 @@ pub async fn start(
     Ok(ServerHandle {
         http_addr,
         osc_addr,
+        pin_required,
         lead_pin_set,
         crew_pin_set,
         stop_tx,

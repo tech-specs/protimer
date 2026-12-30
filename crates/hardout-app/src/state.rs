@@ -71,8 +71,6 @@ pub struct AppState {
     pub recovery_tx: watch::Sender<Option<RecoveryView>>,
     /// Running LAN server, if the operator enabled it.
     pub lan_server: Mutex<Option<hardout_server::ServerHandle>>,
-    /// Whether the running LAN server was started with a PIN (for status UI).
-    pub lan_pin_required: Mutex<bool>,
     /// Per-output liveness beats keyed by window id (display windows report
     /// their own render progress). Basis for operator-visible display health.
     pub display_beats: Mutex<HashMap<String, DisplayBeat>>,
@@ -99,7 +97,6 @@ impl AppState {
             crew_tx: watch::channel(None).0,
             recovery_tx: watch::channel(None).0,
             lan_server: Mutex::new(None),
-            lan_pin_required: Mutex::new(false),
             display_beats: Mutex::new(HashMap::new()),
             sleep_inhibitor: Mutex::new(None),
             show_day: AtomicI64::new(NO_SHOW_DAY),

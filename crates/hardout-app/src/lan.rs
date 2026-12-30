@@ -86,7 +86,7 @@ pub fn lan_status(state: tauri::State<AppState>) -> LanStatus {
             running: true,
             http_port: Some(handle.http_addr.port()),
             osc_port: handle.osc_addr.map(|a| a.port()),
-            pin_required: *crate::state::relock(&state.lan_pin_required),
+            pin_required: handle.pin_required,
             lead_pin_set: handle.lead_pin_set,
             crew_pin_set: handle.crew_pin_set,
             addresses: lan_addresses(),
@@ -173,7 +173,6 @@ async fn start_lan_server_inner(app: AppHandle, config: LanConfig) -> Result<Lan
     cfg.lead_pin = set(config.lead_pin);
     cfg.crew_pin = set(config.crew_pin);
     cfg.check_pins()?;
-    let pin_required = cfg.pin.is_some();
 
     // Remote commands funnel through the same dispatch as every other surface.
     // HTTP/WS requests carry a oneshot so the transport can return an
@@ -220,7 +219,6 @@ async fn start_lan_server_inner(app: AppHandle, config: LanConfig) -> Result<Lan
     .await
     .map_err(|e| format!("failed to bind LAN server: {e}"))?;
 
-    *crate::state::relock(&state.lan_pin_required) = pin_required;
     *crate::state::relock(&state.lan_server) = Some(handle);
     Ok(lan_status(app.state()))
 }
@@ -236,6 +234,5 @@ pub fn stop_lan_server(window: tauri::WebviewWindow, app: AppHandle) -> Result<(
     }
     // Dropping the handle aborts the server tasks.
     crate::state::relock(&state.lan_server).take();
-    *crate::state::relock(&state.lan_pin_required) = false;
     Ok(())
 }

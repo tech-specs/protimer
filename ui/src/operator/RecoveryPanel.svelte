@@ -13,7 +13,17 @@
 <script lang="ts">
   import { dispatch, previewCuts } from "../lib/ipc";
   import { fmtDuration } from "../lib/format";
-  import { askerName, changeText, goalName, goalText, isMissed } from "../lib/recovery";
+  import {
+    askerName,
+    changeText,
+    cutsOf,
+    goalName,
+    goalText,
+    isMissed,
+    linesOf,
+    optionText,
+    type Line,
+  } from "../lib/recovery";
   import type { Cut, Goal, OptionKind, RecoveryItem, RecoveryView } from "../lib/types";
 
   let {
@@ -36,7 +46,7 @@
   let draft: {
     kind: OptionKind;
     stamp: string;
-    lines: { item: RecoveryItem; minutes: number; dropped: boolean }[];
+    lines: Line[];
   } | null = $state(null);
   let outcome: Goal[] = $state([]);
   let requestOutcome: Goal[] = $state([]);
@@ -45,15 +55,7 @@
   const request = $derived.by(() =>
     view?.request?.status === "waiting" ? view.request : null,
   );
-  const cuts: Cut[] = $derived.by(() =>
-    (draft?.lines ?? [])
-      .filter((l) => l.dropped || l.minutes > 0)
-      .map((l) => ({
-        id: l.item.id,
-        planned_ms: l.item.planned_ms - (l.dropped ? 0 : l.minutes * 60000),
-        dropped: l.dropped,
-      })),
-  );
+  const cuts = $derived.by(() => cutsOf(draft?.lines ?? []));
 
   $effect(() => {
     if (!draft || !view) return;
@@ -65,8 +67,8 @@
     }
   });
 
-  // The result changes with every adjustment, and with the clock. Cuts from
-  // before the show moved on are refused; an update is then on its way.
+  // The result changes with every adjustment, and with the clock. It is refused
+  // once an item can no longer be cut; an update is then on its way.
   function preview(wanted: Cut[], show: (goals: Goal[]) => void) {
     let current = true;
     previewCuts(wanted).then(
@@ -92,22 +94,14 @@
     draft = {
       kind,
       stamp: view!.stamp,
-      lines: view!.items.map((item) => {
-        const cut = option.cuts.find((c) => c.id === item.id);
-        const dropped = cut?.dropped ?? false;
-        return {
-          item,
-          dropped,
-          minutes: cut && !dropped ? (item.planned_ms - cut.planned_ms) / 60000 : 0,
-        };
-      }),
+      lines: linesOf(view!.items, option),
     };
   }
 
   /** By hand, an item can be cut down to one minute. */
   const most = (item: RecoveryItem) => Math.max(0, Math.floor(item.planned_ms / 60000) - 1);
 
-  function setMinutes(line: { item: RecoveryItem; minutes: number }, input: HTMLInputElement) {
+  function setMinutes(line: Line, input: HTMLInputElement) {
     const typed = Math.round(input.valueAsNumber) || 0;
     line.minutes = Math.min(Math.max(typed, 0), most(line.item));
     input.value = String(line.minutes);
@@ -173,11 +167,7 @@
             onclick={() => choose(option.kind)}
           >
             <strong>{NAMES[option.kind]}</strong>
-            <span class="small">
-              {option.cuts.length === 1
-                ? changeText(view.items, option.cuts[0])
-                : `${option.cuts.length} items shorter`}
-            </span>
+            <span class="small">{optionText(view.items, option)}</span>
             {#each option.goals as goal (goal.anchor)}
               <span class="small" class:warn={isMissed(goal)} class:ok={!isMissed(goal)}>
                 {option.goals.length > 1 ? `${goalName(goal)}: ` : ""}{goalText(goal)}
@@ -249,7 +239,15 @@
   {#if view?.can_undo || view?.can_restore}
     <div class="row">
       {#if view.can_undo}
-        <button onclick={() => run({ type: "undo_recovery" })}>Undo last change</button>
+        <button
+          onclick={() =>
+            (confirm = {
+              title: "Undo the last change?",
+              lines: ["Everything still ahead goes back to how it was before that change."],
+              button: "Undo",
+              cmd: { type: "undo_recovery" },
+            })}>Undo last change…</button
+        >
       {/if}
       {#if view.can_restore}
         <button

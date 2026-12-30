@@ -67,22 +67,25 @@ pub struct DispatchResult {
 pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) -> DispatchResult {
     let state = app.state::<AppState>();
     let now = Instant::now();
-    let is_doc = cmd.mutates_document();
-    let (events, recovery, snapshot) = {
+    let (events, doc_changed, recovery, snapshot) = {
         let mut engine = crate::state::relock(&state.engine);
+        let doc_rev = engine.doc_rev();
         let events = engine.apply_with_wall(cmd, now, wall_ms());
+        let doc_changed = engine.doc_rev() != doc_rev;
         let recovery = publish_views(&state, &engine, now);
-        (events, recovery, snapshot_now(&state, &mut engine, now))
+        let snapshot = snapshot_now(&state, &mut engine, now);
+        (events, doc_changed, recovery, snapshot)
     };
     let rejected = events.iter().find_map(|e| match e {
         Event::CommandRejected { reason } => Some(reason.clone()),
         _ => None,
     });
     // Rejected commands leave state unchanged; still emit so remotes see seq.
-    // Document mutations force a full project+assets autosave; live-control
-    // mutations only need a cheap runtime checkpoint.
+    // A changed document forces a full project+assets autosave; live control
+    // only needs a cheap runtime checkpoint. Jumping to a dropped segment
+    // brings it back, so the command alone does not tell which it was.
     if rejected.is_none() {
-        if is_doc {
+        if doc_changed {
             state.mark_doc_dirty();
         } else {
             state.mark_runtime_dirty();

@@ -293,13 +293,15 @@ fn next_and_prev_pass_over_a_dropped_segment_and_jumping_brings_it_back() {
     s.ok(Command::PrevCue);
     assert_eq!(s.live_title(), "Demo");
 
-    let (doc, stamp) = (s.e.snapshot(s.now, 0).doc_rev, s.view().stamp);
-    let events = s.apply(Command::JumpToIndex { index: 3 });
-    assert!(events.contains(&Event::RundownChanged), "has to be saved");
+    let (doc, stamp) = (s.e.doc_rev(), s.view().stamp);
+    s.ok(Command::JumpToIndex { index: 3 });
     assert_eq!(s.live_title(), "Q&A");
     assert!(!s.seg("Q&A").dropped);
-    assert_eq!(s.e.snapshot(s.now, 0).doc_rev, doc + 1);
+    assert_ne!(s.e.doc_rev(), doc, "or autosave would not store it");
     assert_ne!(s.view().stamp, stamp);
+    let doc = s.e.doc_rev();
+    s.ok(Command::JumpToIndex { index: 1 });
+    assert_eq!(s.e.doc_rev(), doc, "a plain jump changes no document");
 }
 
 #[test]
@@ -469,11 +471,29 @@ fn show_mode_allows_it() {
     s.ok(Command::SetShowMode {
         mode: ShowMode::Show,
     });
+    let plan = [45, 40, 20, 15, 60, 30];
     s.take(OptionKind::TrimEvenly);
+    assert_eq!(s.lengths(), [45, 34, 17, 12, 60, 30]);
     s.ok(Command::UndoRecovery);
+    assert_eq!(s.lengths(), plan);
     s.take(OptionKind::DropOne);
+    assert_eq!(s.lengths(), [45, 40, 20, 0, 60, 30]);
     s.ok(Command::RestoreOriginals);
-    assert_eq!(s.lengths(), [45, 40, 20, 15, 60, 30]);
+    assert_eq!(s.lengths(), plan);
+}
+
+#[test]
+fn dropping_the_last_segment_ends_the_show_earlier() {
+    let mut s = Show::conference().start(at(10, 12));
+    let before = s.crew();
+    let (stamp, cuts) = (s.view().stamp, vec![s.cut("Close", 0)]);
+    s.ok(Command::ApplyRecovery { stamp, cuts });
+    let after = s.crew();
+    let earlier = before.expected_end_ms.unwrap() - after.expected_end_ms.unwrap();
+    assert_eq!(earlier, 30 * MIN);
+    assert_eq!(after.planned_end_ms, before.planned_end_ms);
+    assert_eq!(after.late_ms, before.late_ms, "nothing before it changed");
+    assert_eq!(after.items[5].expected_start_ms, None);
 }
 
 #[test]
@@ -627,6 +647,21 @@ fn shows_saved_before_this_existed_still_open() {
     }
     let seg: Segment = serde_json::from_value(json).unwrap();
     assert!(!seg.dropped && !seg.protected && seg.original_planned.is_none());
+
+    let s = Show::conference().start(at(10, 12));
+    let mut json = serde_json::to_value(s.e.project()).unwrap();
+    let settings = json["settings"].as_object_mut().unwrap();
+    settings.remove("lead_applies").expect("lead_applies");
+    let project: Project = serde_json::from_value(json).unwrap();
+    assert!(!project.settings.lead_applies);
+
+    let mut json = serde_json::to_value(s.e.export_runtime(s.now, 0)).unwrap();
+    json.as_object_mut()
+        .unwrap()
+        .remove("uncut")
+        .expect("uncut");
+    let runtime: engine::RuntimeState = serde_json::from_value(json).unwrap();
+    assert!(runtime.uncut.is_empty());
 }
 
 prop_compose! {

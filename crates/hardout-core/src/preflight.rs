@@ -304,6 +304,30 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_segment_raises_no_warnings() {
+        let mut p = base_project();
+        let nine = crate::rundown::TimeOfDay::from_minutes(9 * 60);
+        p.rundown.segments[0].scheduled_start = Some(nine);
+        p.rundown
+            .segments
+            .push(Segment::new("Cut", Duration::from_secs(30)));
+        p.rundown.segments.push(
+            Segment::new("Lunch", Duration::from_secs(1200))
+                .at(crate::rundown::TimeOfDay::from_minutes(9 * 60 + 20))
+                .anchored(),
+        );
+        let status = |p: &Project| {
+            let checks = document_checks(p, &[]);
+            ["rundown", "thresholds", "schedule"].map(|id| by_id(&checks, id).status)
+        };
+        use CheckStatus::*;
+        assert_eq!(status(&p), [Pass, Warn, Warn]);
+        p.rundown.segments[1].dropped = true;
+        assert_eq!(status(&p), [Pass, Pass, Pass]);
+        assert_eq!(p.rundown.total_planned(), Duration::from_secs(2400));
+    }
+
+    #[test]
     fn empty_rundown_and_no_outputs_warn() {
         // Default projects ship with display-1; clear it to test the branch.
         let mut p = Project::default();

@@ -72,6 +72,18 @@ fn command_variants() {
                 }],
             },
         ),
+        (
+            "cmd_request_recovery",
+            Command::RequestRecovery {
+                stamp: uuid::Uuid::nil(),
+                cuts: vec![Cut {
+                    id: seg_id,
+                    planned: Duration::from_secs(300),
+                    dropped: true,
+                }],
+                by: "Dana".into(),
+            },
+        ),
         ("cmd_undo_recovery", Command::UndoRecovery),
         ("cmd_restore_originals", Command::RestoreOriginals),
         ("cmd_decline_recovery", Command::DeclineRecovery),

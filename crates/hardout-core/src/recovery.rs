@@ -242,7 +242,7 @@ impl Situation<'_> {
         let mut out = Vec::new();
         let mut from = self.first_ahead();
         for i in self.first_ahead()..slots.len() {
-            if let Some(over_ms) = times[i].over_ms.filter(|_| !slots[i].dropped) {
+            if let Some(over_ms) = times[i].over_ms {
                 out.push(Window {
                     anchor: Some(i),
                     at_ms: slots[i].scheduled,
@@ -319,7 +319,7 @@ impl Situation<'_> {
             .iter()
             .flat_map(|w| w.items.clone())
             .map(|i| &self.rundown.segments[i])
-            .filter(|s| !s.protected && !s.dropped)
+            .filter(|s| s.can_cut())
             .map(RecoveryItem::from)
             .collect();
 
@@ -353,7 +353,7 @@ impl Situation<'_> {
         let mut trims: Vec<Trim> = window
             .items
             .clone()
-            .filter(|&i| !segments[i].protected && !slots[i].dropped)
+            .filter(|&i| segments[i].can_cut())
             .map(|index| Trim {
                 index,
                 length: slots[index].planned,
@@ -367,9 +367,7 @@ impl Situation<'_> {
             .items
             .clone()
             .map(|i| match (times[i].start, slots[i].scheduled) {
-                (Some(start), Some(at)) if !slots[i].dropped && !slots[i].anchor => {
-                    Some(start - at)
-                }
+                (Some(start), Some(at)) if !slots[i].anchor => Some(start - at),
                 _ => None,
             })
             .collect();
@@ -422,7 +420,7 @@ impl Situation<'_> {
         let mut candidates: Vec<usize> = window
             .items
             .clone()
-            .filter(|&i| !segments[i].protected && !slots[i].dropped && !slots[i].anchor)
+            .filter(|&i| segments[i].can_cut() && !slots[i].anchor)
             .collect();
         candidates.sort_by_key(|&i| (slots[i].planned, std::cmp::Reverse(i)));
         let mut slots = slots.to_vec();

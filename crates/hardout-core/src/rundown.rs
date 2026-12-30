@@ -195,6 +195,12 @@ impl Segment {
         self.anchor && self.scheduled_start.is_some()
     }
 
+    /// Whether getting back on time may shorten or drop this segment, once
+    /// that it is still ahead is settled.
+    pub fn can_cut(&self) -> bool {
+        !self.protected && !self.dropped
+    }
+
     /// Mark this segment a hard anchor (see [`Segment::anchor`]).
     pub fn anchored(mut self) -> Self {
         self.anchor = true;

@@ -310,7 +310,7 @@ const ANSWERS = {
 };
 let lead = recall("lead") !== null, plan = null, draft = null, previews = 0;
 // `asked`: the latest request came from this page. `sent` counts requests.
-let asked = false, notice = null, sent = 0;
+let asked = false, notice = null, sent = 0, sending = false, drafts = 0;
 $("by").value = recall("leadName") ?? "";
 
 /** Null once in; otherwise what went wrong. */
@@ -377,8 +377,8 @@ function showPlan(next) {
   }
   plan = next;
   $("lead").hidden = false;
-  showGoals($("goals"), plan.goals);
-  if (!plan.goals.length) fill($("goals"), "none", (el) => add(el, "", "On time. Nothing to win back."));
+  if (plan.goals.length) showGoals($("goals"), plan.goals);
+  else fill($("goals"), "none", (el) => add(el, "", "On time. Nothing to win back."));
   const status = plan.request?.status;
   // An answer is for whoever asked; a waiting request concerns every lead.
   const answer = notice ?? (status && (asked || status === "waiting") ? ANSWERS[status] : null);
@@ -389,7 +389,9 @@ function showPlan(next) {
 }
 
 function showOptions() {
-  const what = (o) => o.cuts.length > 1 ? `${o.cuts.length} items shorter` : changeText(o.cuts[0]);
+  // An option either trims or drops, never both.
+  const what = (o) => o.cuts.length === 1 ? changeText(o.cuts[0])
+    : `${o.cuts.length} items ${o.cuts[0].dropped ? "dropped" : "shorter"}`;
   const waiting = plan.request?.status === "waiting";
   const shown = waiting ? [] : plan.options;
   const key = shown.map((o) => [o.kind, what(o), o.goals.map(goalText)]);
@@ -434,7 +436,7 @@ function choose(kind) {
   notice = null;
   $("answer").hidden = true;
   draft = {
-    kind, stamp: plan.stamp, goals: option.goals,
+    number: ++drafts, kind, stamp: plan.stamp, goals: option.goals,
     lines: plan.items.map((item) => {
       const cut = option.cuts.find((c) => c.id === item.id);
       const dropped = cut?.dropped ?? false;
@@ -451,7 +453,9 @@ const cutsOf = (d) => d.lines.filter((l) => l.dropped || l.minutes > 0).map((l) 
 function showDraft() {
   $("draft").hidden = !draft;
   if (!draft) { delete $("lines").dataset.key; return; }
-  fill($("lines"), [draft.stamp, draft.kind], (el) => draft.lines.forEach((line) => el.append(lineRow(line))));
+  // One draft, one set of rows: rows left from another would change numbers
+  // that are no longer sent.
+  fill($("lines"), draft.number, (el) => draft.lines.forEach((line) => el.append(lineRow(line))));
   $("ask").textContent = plan.lead_applies ? "Change it now" : "Ask the operator";
   preview();
 }
@@ -493,7 +497,7 @@ function lineRow(line) {
 
 async function preview() {
   const cuts = cutsOf(draft), mine = ++previews;
-  $("ask").disabled = !cuts.length;
+  $("ask").disabled = sending || !cuts.length;
   showGoals($("outcome"), draft.goals);
   try {
     const res = await call("/api/v1/recovery/preview", { cuts });
@@ -507,7 +511,7 @@ $("ask").addEventListener("click", async () => {
   const cuts = cutsOf(draft), by = $("by").value.trim(), stamp = draft.stamp;
   if (plan.lead_applies && !confirm(["Change the running order now?", ...cuts.map(changeText)].join("\n"))) return;
   keep("leadName", by || null);
-  $("ask").disabled = true;
+  $("ask").disabled = sending = true;
   let next = plan;
   try {
     const res = await call("/api/v1/recovery/request", { stamp, cuts, by });
@@ -521,6 +525,7 @@ $("ask").addEventListener("click", async () => {
       notice = `${why[0].toUpperCase()}${why.slice(1)}.`;
     }
   } catch { notice = "No answer from the show computer. Check whether it was sent before you try again."; }
+  sending = false;
   showPlan(next);
 });
 

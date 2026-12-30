@@ -134,12 +134,18 @@ export interface RecoveryRequest {
   status: "waiting" | "accepted" | "declined" | "lapsed";
 }
 
+export interface RecoveryOption {
+  kind: OptionKind;
+  cuts: Cut[]; // all trims or all drops
+  goals: Goal[]; // as they would then stand
+}
+
 export interface RecoveryView {
   /// Cuts are only accepted with the stamp they were worked out for.
   stamp: string;
   goals: Goal[]; // empty when on time
   items: RecoveryItem[];
-  options: { kind: OptionKind; cuts: Cut[]; goals: Goal[] }[];
+  options: RecoveryOption[];
   request: RecoveryRequest | null;
   lead_applies: boolean; // a show lead's choice needs no OK
   can_undo: boolean;
@@ -321,6 +327,7 @@ export type Command =
   | { type: "set_schedule_policy"; policy: SchedulePolicy }
   | { type: "set_time_up_bell"; on: boolean }
   | { type: "apply_recovery"; stamp: string; cuts: Cut[] }
+  | { type: "request_recovery"; stamp: string; cuts: Cut[]; by: string } // from the show lead's page
   | { type: "decline_recovery" }
   | { type: "undo_recovery" }
   | { type: "restore_originals" }

@@ -420,15 +420,14 @@ pub fn run_show_preflight(
     {
         let lan = crate::state::relock(&state.lan_server);
         if let Some(handle) = lan.as_ref() {
-            let pin_required = *crate::state::relock(&state.lan_pin_required);
             let mut notes = vec![format!("HTTP/WS on {}", handle.http_addr)];
-            if !pin_required {
+            if !handle.pin_required {
                 notes.push("no PIN set — anyone on the show network has control".into());
             }
             if let Some(osc) = handle.osc_addr {
                 notes.push(format!("OSC on {osc} (unauthenticated UDP)"));
             }
-            if pin_required && handle.osc_addr.is_none() {
+            if handle.pin_required && handle.osc_addr.is_none() {
                 checks.push(PreflightCheck::pass("lan", "LAN remote"));
             } else {
                 checks.push(PreflightCheck::warn("lan", "LAN remote", notes.join("; ")));
