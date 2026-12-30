@@ -62,6 +62,9 @@ Security:
 - A malformed OSC packet could crash the app.
 - A web page from another site could send commands to a control server that
   had no PIN.
+- **Stop server** now disconnects everyone. Phones and scripts that were already
+  connected used to stay connected and could still run the show, even after a
+  restart with a new PIN.
 - An extreme time adjustment could bypass the one-hour limit.
 - Updated `cookie` to 0.18.3.
 

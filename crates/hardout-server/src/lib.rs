@@ -28,6 +28,7 @@ use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::Router;
 use hardout_core::{CommandSource, StateSnapshot};
+use std::future::Future;
 use std::net::SocketAddr;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -62,17 +63,33 @@ struct ServerState {
     snap_tx: watch::Sender<Option<StateSnapshot>>,
     pin: Option<String>,
     auth_timeout: std::time::Duration,
+    /// Turns true when the server is stopped.
+    stopped: watch::Receiver<bool>,
+}
+
+impl ServerState {
+    /// Run a WebSocket session, cut short when the server is stopped.
+    async fn until_stopped(mut self, session: impl Future<Output = ()>) {
+        tokio::select! {
+            _ = session => {}
+            _ = self.stopped.wait_for(|stopped| *stopped) => {}
+        }
+    }
 }
 
 pub struct ServerHandle {
     pub http_addr: SocketAddr,
     pub osc_addr: Option<SocketAddr>,
-    tasks: Vec<JoinHandle<()>>,
+    stop_tx: watch::Sender<bool>,
+    osc_task: Option<JoinHandle<()>>,
 }
 
 impl ServerHandle {
+    /// Stop listening and disconnect everyone. Clients that are already
+    /// connected must not keep control of the show, nor outlive a PIN change.
     pub fn stop(&self) {
-        for task in &self.tasks {
+        self.stop_tx.send_replace(true);
+        if let Some(task) = &self.osc_task {
             task.abort();
         }
     }
@@ -91,11 +108,13 @@ pub async fn start(
     cmd_tx: mpsc::Sender<RemoteRequest>,
     snap_tx: watch::Sender<Option<StateSnapshot>>,
 ) -> std::io::Result<ServerHandle> {
+    let (stop_tx, stopped) = watch::channel(false);
     let state = ServerState {
         cmd_tx: cmd_tx.clone(),
         snap_tx,
         pin: cfg.pin.clone(),
         auth_timeout: cfg.auth_timeout,
+        stopped: stopped.clone(),
     };
 
     // /api/v1 + /ws/v1 are the canonical public surface; the unversioned
@@ -115,25 +134,27 @@ pub async fn start(
 
     let listener = tokio::net::TcpListener::bind(cfg.http_addr).await?;
     let http_addr = listener.local_addr()?;
-    let mut tasks = vec![tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    })];
-
-    let osc_addr = match cfg.osc_addr {
-        Some(addr) => {
-            let socket = tokio::net::UdpSocket::bind(addr).await?;
-            let bound = socket.local_addr()?;
-            let cmd_tx = cmd_tx.clone();
-            tasks.push(tokio::spawn(osc::run_osc_listener(socket, cmd_tx)));
-            Some(bound)
-        }
+    let osc_socket = match cfg.osc_addr {
+        Some(addr) => Some(tokio::net::UdpSocket::bind(addr).await?),
         None => None,
     };
+    let osc_addr = osc_socket.as_ref().map(|s| s.local_addr()).transpose()?;
+    let osc_task = osc_socket.map(|s| tokio::spawn(osc::run_osc_listener(s, cmd_tx)));
+    tokio::spawn(async move {
+        let mut stopped = stopped;
+        let until_stopped = async move {
+            let _ = stopped.wait_for(|stopped| *stopped).await;
+        };
+        let _ = axum::serve(listener, app)
+            .with_graceful_shutdown(until_stopped)
+            .await;
+    });
 
     Ok(ServerHandle {
         http_addr,
         osc_addr,
-        tasks,
+        stop_tx,
+        osc_task,
     })
 }
 
@@ -238,7 +259,11 @@ async fn ws_upgrade(
     // browsers use the in-band handshake below.
     let preauthed = state.pin.is_none() || pin_ok(&state, &headers);
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_ws(socket, state, preauthed))
+        .on_upgrade(move |socket| {
+            state
+                .clone()
+                .until_stopped(handle_ws(socket, state, preauthed))
+        })
         .into_response()
 }
 

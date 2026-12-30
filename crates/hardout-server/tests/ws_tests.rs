@@ -294,3 +294,20 @@ async fn ws_rejected_ack_surfaces_engine_reason() {
     assert_eq!(ack["reason"], "show mode blocks structural edits");
     assert_eq!(ack["seq"], 9);
 }
+
+#[tokio::test]
+async fn stopping_the_server_cuts_off_connected_clients() {
+    let (handle, mut cmd_rx, snap_tx) = spawn_server(None).await;
+    let mut ws = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
+
+    handle.stop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let _ = ws
+        .send(Message::Text(r#"{"type":"next_cue"}"#.into()))
+        .await;
+    snap_tx.send_replace(Some(sample_snapshot()));
+    assert!(next_json(&mut ws).await.is_none(), "still fed");
+    assert!(cmd_rx.try_recv().is_err(), "still in control");
+}

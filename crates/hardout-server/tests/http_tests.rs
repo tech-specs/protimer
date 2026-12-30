@@ -349,3 +349,34 @@ async fn osc_listener_survives_a_deeply_nested_bundle() {
         .unwrap();
     assert!(matches!(req.command, Command::StartTimer));
 }
+
+#[tokio::test]
+async fn a_kept_open_connection_ends_with_the_server() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    let mut stream = tokio::net::TcpStream::connect(handle.http_addr)
+        .await
+        .unwrap();
+    // No `Connection: close`: the connection stays open for more requests.
+    let get = "GET /none HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    stream.write_all(get.as_bytes()).await.unwrap();
+    let mut buf = [0u8; 1024];
+    assert!(stream.read(&mut buf).await.unwrap() > 0);
+
+    handle.stop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let body = r#"{"type":"next_cue"}"#;
+    let post = format!(
+        "POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(post.as_bytes()).await;
+    assert!(matches!(stream.read(&mut buf).await, Ok(0) | Err(_)));
+    assert!(cmd_rx.try_recv().is_err(), "still in control");
+    assert!(
+        tokio::net::TcpStream::connect(handle.http_addr)
+            .await
+            .is_err(),
+        "still listening"
+    );
+}
