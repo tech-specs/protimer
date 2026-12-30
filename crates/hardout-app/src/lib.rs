@@ -27,16 +27,16 @@ fn mime_for(bytes: &[u8]) -> &'static str {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let autosave_dir = dirs::data_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("HardOut")
-        .join("autosave");
+    let data_dir = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
+    let autosave_dir = data_dir.join("HardOut").join("autosave");
+    // Where the development builds from before the rename kept theirs.
+    let old_autosave_dir = data_dir.join("ProTimer").join("autosave");
 
     let app_state = AppState::new(autosave_dir.clone());
     // Offer recovery if the previous session did not exit cleanly.
-    if let Some(recovery) = hardout_persist::load_recovery(&autosave_dir) {
-        *crate::state::relock(&app_state.recovery) = Some(recovery);
-    }
+    *crate::state::relock(&app_state.recovery) = [autosave_dir, old_autosave_dir]
+        .iter()
+        .find_map(|dir| hardout_persist::load_recovery(dir));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {

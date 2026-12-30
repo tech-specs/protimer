@@ -22,6 +22,9 @@ use std::path::{Path, PathBuf};
 const CURRENT: &str = "current.hardout";
 const RUNTIME: &str = "runtime.json";
 const ROLLING: usize = 5;
+/// Autosave file extensions to recover from: ours, then the one used by the
+/// development builds from before the rename. The format is the same.
+const EXTENSIONS: [&str; 2] = ["hardout", "ptshow"];
 
 #[derive(Debug)]
 pub struct RecoveryData {
@@ -29,6 +32,8 @@ pub struct RecoveryData {
     /// `None` when no runtime checkpoint consistent with a loadable project
     /// exists — the project can be restored, but clocks/cue cannot.
     pub runtime: Option<RuntimeState>,
+    /// The folder this was found in, to clear once the operator has answered.
+    pub dir: PathBuf,
 }
 
 /// Content identity of a durably-written project autosave. Runtime
@@ -154,8 +159,13 @@ pub fn load_recovery(dir: &Path) -> Option<RecoveryData> {
     // No checkpoint at all => nothing was mid-flight; don't offer recovery.
     let checkpoint = checkpoint?;
 
-    let candidates: Vec<PathBuf> = std::iter::once(dir.join(CURRENT))
-        .chain((1..ROLLING).map(|n| rolling_path(dir, n)))
+    let candidates: Vec<PathBuf> = EXTENSIONS
+        .iter()
+        .flat_map(|ext| {
+            std::iter::once(dir.join(CURRENT))
+                .chain((1..ROLLING).map(|n| rolling_path(dir, n)))
+                .map(move |path| path.with_extension(ext))
+        })
         .collect();
 
     // Newest project whose bytes match the checkpoint's identity.
@@ -170,6 +180,7 @@ pub fn load_recovery(dir: &Path) -> Option<RecoveryData> {
                 return Some(RecoveryData {
                     bundle,
                     runtime: Some(checkpoint.runtime),
+                    dir: dir.to_path_buf(),
                 });
             }
         }
@@ -182,6 +193,7 @@ pub fn load_recovery(dir: &Path) -> Option<RecoveryData> {
             return Some(RecoveryData {
                 bundle,
                 runtime: None,
+                dir: dir.to_path_buf(),
             });
         }
     }
@@ -223,6 +235,43 @@ mod tests {
             wall_ms: 1_000,
             generation,
         }
+    }
+
+    /// Rewrite an autosave folder as the builds from before the rename left it.
+    fn as_before_the_rename(dir: &Path) {
+        for path in
+            std::iter::once(dir.join(CURRENT)).chain((1..ROLLING).map(|n| rolling_path(dir, n)))
+        {
+            if path.exists() {
+                std::fs::rename(&path, path.with_extension("ptshow")).unwrap();
+            }
+        }
+        let raw = std::fs::read_to_string(dir.join(RUNTIME)).unwrap();
+        let mut checkpoint: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        checkpoint
+            .as_object_mut()
+            .unwrap()
+            .remove("anchor_baseline");
+        std::fs::write(dir.join(RUNTIME), checkpoint.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_crash_from_before_the_rename_is_recovered() {
+        let dir = tempfile::tempdir().unwrap();
+        save_autosave(dir.path(), &bundle("Older"), &runtime(1)).unwrap();
+        save_autosave(dir.path(), &bundle("Newest"), &runtime(2)).unwrap();
+        as_before_the_rename(dir.path());
+
+        let rec = load_recovery(dir.path()).expect("recovery data present");
+        assert_eq!(rec.bundle.project.meta.name, "Newest");
+        assert_eq!(rec.runtime.unwrap().timer_accumulated_ms, 30_000);
+
+        clear_recovery(&rec.dir);
+        assert!(load_recovery(dir.path()).is_none(), "offered only once");
+        assert!(
+            dir.path().join("current.ptshow").exists(),
+            "kept as a backup"
+        );
     }
 
     #[test]

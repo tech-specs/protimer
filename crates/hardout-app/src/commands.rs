@@ -498,7 +498,7 @@ pub fn accept_recovery(
         crate::runtime::snapshot_now(&state, &mut engine, now)
     };
     emit_snapshot(&app, snapshot);
-    hardout_persist::clear_recovery(&state.autosave_dir);
+    hardout_persist::clear_recovery(&recovery.dir);
     // The recovered state exists only in memory now (the checkpoint was just
     // cleared): mark the document dirty so the next autosave tick makes it
     // durable again instead of waiting for the next operator mutation.
@@ -509,7 +509,8 @@ pub fn accept_recovery(
 #[tauri::command]
 pub fn decline_recovery(window: tauri::WebviewWindow, state: State<AppState>) -> CmdResult {
     require_control_window(&window)?;
-    crate::state::relock(&state.recovery).take();
-    hardout_persist::clear_recovery(&state.autosave_dir);
+    if let Some(recovery) = crate::state::relock(&state.recovery).take() {
+        hardout_persist::clear_recovery(&recovery.dir);
+    }
     Ok(())
 }
