@@ -22,9 +22,10 @@ pub use remote::{RemoteCommandV1, RemoteError};
 
 use ack::make_request;
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{State, WebSocketUpgrade};
+use axum::extract::{Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use hardout_core::{CommandSource, StateSnapshot};
@@ -130,6 +131,10 @@ pub async fn start(
         .route("/ws", get(ws_upgrade))
         // Remote commands are tiny; bound request bodies accordingly.
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            refuse_once_stopped,
+        ))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(cfg.http_addr).await?;
@@ -156,6 +161,22 @@ pub async fn start(
         stop_tx,
         osc_task,
     })
+}
+
+/// The connections still open when the server stops may finish their request.
+/// It must not reach the show any more, however slowly it came in.
+async fn refuse_once_stopped(
+    State(mut state): State<ServerState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    tokio::select! {
+        biased;
+        _ = state.stopped.wait_for(|stopped| *stopped) => {
+            (StatusCode::SERVICE_UNAVAILABLE, "server stopped").into_response()
+        }
+        response = next.run(request) => response,
+    }
 }
 
 fn pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
