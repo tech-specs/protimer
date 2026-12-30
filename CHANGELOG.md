@@ -13,6 +13,11 @@ Notable changes to HardOut. Versions follow [Semantic Versioning](https://semver
   a spare laptop, with a see-through background if you want one. View only, and
   the crew PIN opens it. Includes a new *Stream Overlay* layout. See
   [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md#browser-output).
+- Get back on time: when the show runs late, HardOut offers ways to win the
+  minutes back before the next fixed start or the end of the show: trim
+  everything a little, cut the longest item, or drop one. Adjust the numbers,
+  see the result, apply it in one step, undo it in one step. Items marked
+  *Protected* are never touched. Works in Show Mode.
 - Paste a rundown straight from Excel or Google Sheets.
 - CSV files and pasted rows open in a preview first, where you add them to the
   rundown or replace it. A duration or start time that could not be read is

@@ -122,6 +122,17 @@ pub struct Segment {
     /// Allotted (planned) duration.
     #[serde(with = "crate::ms")]
     pub planned: Duration,
+    /// The length the plan was made with, once the segment has been cut to
+    /// get back on time. See [`Segment::baseline`].
+    #[serde(default, with = "crate::opt_ms")]
+    pub original_planned: Option<Duration>,
+    /// Cut from the show to get back on time: Next and Prev pass over it.
+    /// Jumping to it brings it back.
+    #[serde(default)]
+    pub dropped: bool,
+    /// Never cut to get back on time.
+    #[serde(default)]
+    pub protected: bool,
     #[serde(default)]
     pub notes: String,
     /// Per-segment override; `None` uses the show default thresholds.
@@ -147,11 +158,28 @@ impl Segment {
             title: title.into(),
             presenter: String::new(),
             planned,
+            original_planned: None,
+            dropped: false,
+            protected: false,
             notes: String::new(),
             thresholds: None,
             scheduled_start: None,
             anchor: false,
         }
+    }
+
+    /// The length the plan was made with. "How late are we" is measured
+    /// against this: measured against a cut length, the plan would shrink with
+    /// every cut and the show would look as late as before.
+    pub fn baseline(&self) -> Duration {
+        self.original_planned.unwrap_or(self.planned)
+    }
+
+    /// Change the length but remember what the plan was made with.
+    pub fn cut_to(&mut self, planned: Duration) {
+        let baseline = self.baseline();
+        self.planned = planned;
+        self.original_planned = (planned != baseline).then_some(baseline);
     }
 
     /// Builder-style scheduled start, for tests and CSV import.
@@ -185,7 +213,21 @@ impl Rundown {
     }
 
     pub fn total_planned(&self) -> Duration {
-        self.segments.iter().map(|s| s.planned).sum()
+        self.segments
+            .iter()
+            .filter(|s| !s.dropped)
+            .map(|s| s.planned)
+            .sum()
+    }
+
+    /// The segment Next leads to from `index` (`None`: before the first).
+    pub fn next_index(&self, index: Option<usize>) -> Option<usize> {
+        let from = index.map_or(0, |i| i + 1);
+        (from..self.segments.len()).find(|&i| !self.segments[i].dropped)
+    }
+
+    pub fn prev_index(&self, index: usize) -> Option<usize> {
+        self.segments[..index].iter().rposition(|s| !s.dropped)
     }
 
     pub fn get(&self, index: usize) -> Option<&Segment> {

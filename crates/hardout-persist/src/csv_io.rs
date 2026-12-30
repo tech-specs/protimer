@@ -334,7 +334,8 @@ pub fn export_csv(path: &Path, rundown: &Rundown) -> Result<(), PersistError> {
         writer.write_record([
             seg.title.as_str(),
             seg.presenter.as_str(),
-            &format_duration(seg.planned),
+            // The plan, not what a late show made of it.
+            &format_duration(seg.baseline()),
             seg.notes.as_str(),
             // Unwrapped, so a past-midnight start reads back as itself.
             &seg.scheduled_start
@@ -525,6 +526,22 @@ mod tests {
         assert_eq!(back.segments[1].planned, Duration::from_secs(3600));
         // Untimed segments stay untimed.
         assert_eq!(back.segments[2].scheduled_start, None);
+    }
+
+    #[test]
+    fn export_keeps_the_plan_a_late_show_was_cut_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut.csv");
+        let mut seg = Segment::new("Panel", Duration::from_secs(2400));
+        seg.cut_to(Duration::from_secs(1680));
+        export_csv(
+            &path,
+            &Rundown {
+                segments: vec![seg],
+            },
+        )
+        .unwrap();
+        assert_eq!(read(&path).segments[0].planned, Duration::from_secs(2400));
     }
 
     #[test]

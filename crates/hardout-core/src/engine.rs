@@ -5,6 +5,9 @@ use crate::event::Event;
 use crate::ledger::{RunId, RunOutcome, SegmentRun};
 use crate::message::DisplayMessage;
 use crate::project::{Project, SchedulePolicy};
+use crate::recovery::{
+    check_cuts, Cut, Goal, RecoveryRequest, RecoveryView, RequestStatus, Situation, Uncut,
+};
 use crate::rundown::{Segment, Thresholds};
 use crate::snapshot::{
     CueInfo, CueView, MessageView, Phase, ShowMode, StateSnapshot, TimerView, TrtView,
@@ -12,6 +15,7 @@ use crate::snapshot::{
 use crate::timer::{compute_phase, ShowClock, SpeakerTimer};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 /// Serializable runtime position, persisted alongside autosaves so a crash
 /// mid-show can be recovered (cue position, actuals, timer/TRT accumulation).
@@ -31,6 +35,9 @@ pub struct RuntimeState {
     /// Absent in checkpoints written before this field existed.
     #[serde(default)]
     pub anchor_baseline: usize,
+    /// What Undo puts back after getting back on time.
+    #[serde(default)]
+    pub uncut: Vec<Uncut>,
     pub timer_accumulated_ms: u64,
     pub timer_adjustment_ms: i64,
     pub timer_was_running: bool,
@@ -77,6 +84,13 @@ pub struct Engine {
     /// Ledger index from which runs count toward the schedule diff. Moves
     /// forward when a hard anchor is entered; never rewrites history.
     anchor_baseline: usize,
+    /// Renewed whenever the rundown or the cue changes. Random, not a counter,
+    /// so that a page left open across a restart cannot match by accident.
+    plan_stamp: Uuid,
+    /// What Undo puts back.
+    uncut: Vec<Uncut>,
+    /// The latest one, kept after it is answered so the lead sees the answer.
+    request: Option<RecoveryRequest>,
 }
 
 impl Engine {
@@ -103,6 +117,9 @@ impl Engine {
             last_phase: Phase::Idle,
             show_mode: ShowMode::Setup,
             anchor_baseline: 0,
+            plan_stamp: Uuid::new_v4(),
+            uncut: Vec::new(),
+            request: None,
         }
     }
 
@@ -223,7 +240,13 @@ impl Engine {
                 self.timer.start(now);
             }
         }
-        vec![Event::CueChanged { index }]
+        let mut events = vec![Event::CueChanged { index }];
+        if let Some(seg) = index.and_then(|i| self.project.rundown.segments.get_mut(i)) {
+            if std::mem::take(&mut seg.dropped) {
+                events.push(Event::RundownChanged);
+            }
+        }
+        events
     }
 
     /// Like [`Engine::apply`], additionally recording the caller's wall clock
@@ -254,14 +277,18 @@ impl Engine {
 
         let mut events = match cmd {
             StartTimer => {
-                if self.current_index.is_none() && !self.project.rundown.segments.is_empty() {
-                    let mut ev = self.enter_cue(Some(0), now, false);
+                if self.current_index.is_some() {
+                    if self.timer.is_running() {
+                        vec![]
+                    } else {
+                        self.timer.start(now);
+                        vec![Event::TimerStarted]
+                    }
+                } else if let Some(first) = self.project.rundown.next_index(None) {
+                    let mut ev = self.enter_cue(Some(first), now, false);
                     self.timer.start(now);
                     ev.push(Event::TimerStarted);
                     ev
-                } else if self.current_index.is_some() && !self.timer.is_running() {
-                    self.timer.start(now);
-                    vec![Event::TimerStarted]
                 } else {
                     vec![]
                 }
@@ -289,31 +316,24 @@ impl Engine {
                 self.timer.adjust(delta_ms);
                 vec![Event::TimerAdjusted { delta_ms }]
             }
-            NextCue => {
-                let total = self.project.rundown.segments.len();
-                match self.current_index {
-                    None if total > 0 => {
-                        self.enter_cue(Some(0), now, self.project.settings.auto_start_on_advance)
-                    }
-                    Some(i) if i + 1 < total => {
-                        self.close_live_run(now, false);
-                        self.enter_cue(
-                            Some(i + 1),
-                            now,
-                            self.project.settings.auto_start_on_advance,
-                        )
-                    }
-                    _ => vec![],
+            NextCue => match self.project.rundown.next_index(self.current_index) {
+                Some(next) => {
+                    self.close_live_run(now, false);
+                    self.enter_cue(Some(next), now, self.project.settings.auto_start_on_advance)
                 }
-            }
-            PrevCue => match self.current_index {
-                Some(i) if i > 0 => {
+                None => vec![],
+            },
+            PrevCue => match self
+                .current_index
+                .and_then(|i| self.project.rundown.prev_index(i))
+            {
+                Some(prev) => {
                     // Going back abandons the current run (history retained,
                     // time not counted) and opens a fresh run for the previous
                     // segment — which supersedes its older completed run
                     // without deleting it.
                     self.close_live_run(now, true);
-                    self.enter_cue(Some(i - 1), now, false)
+                    self.enter_cue(Some(prev), now, false)
                 }
                 _ => vec![],
             },
@@ -422,6 +442,8 @@ impl Engine {
                 vec![Event::Flash]
             }
             UpsertSegment { segment, at } => {
+                // Edited by hand since: no longer what Undo remembers.
+                self.uncut.retain(|u| u.id != segment.id);
                 let segs = &mut self.project.rundown.segments;
                 if let Some(existing) = segs.iter_mut().find(|s| s.id == segment.id) {
                     *existing = segment;
@@ -476,6 +498,8 @@ impl Engine {
                 self.ledger.clear();
                 self.anchor_baseline = 0;
                 self.live_run = None;
+                self.uncut.clear();
+                self.request = None;
                 vec![Event::RundownChanged, Event::CueChanged { index: None }]
             }
             AppendSegments { segments } => {
@@ -501,6 +525,88 @@ impl Engine {
             }
             SetTimeUpBell { on } => {
                 self.project.settings.time_up_bell = on;
+                vec![]
+            }
+            ApplyRecovery { stamp, cuts } => match self.check_recovery(stamp, &cuts) {
+                Ok(()) => self.apply_cuts(cuts),
+                Err(reason) => return vec![Event::CommandRejected { reason }],
+            },
+            RequestRecovery { stamp, cuts, by } => {
+                if let Err(reason) = self.check_recovery(stamp, &cuts) {
+                    return vec![Event::CommandRejected { reason }];
+                }
+                if let Some(waiting) = self.waiting_request() {
+                    return vec![Event::CommandRejected {
+                        reason: format!(
+                            "a request from {} is already waiting for the operator",
+                            waiting.by
+                        ),
+                    }];
+                }
+                let by: String = by.chars().filter(|c| !c.is_control()).take(40).collect();
+                let by = match by.trim() {
+                    "" => "the show lead".to_string(),
+                    name => name.to_string(),
+                };
+                self.request = Some(RecoveryRequest {
+                    by: by.clone(),
+                    items: cuts
+                        .iter()
+                        .filter_map(|c| self.project.rundown.index_of(c.id))
+                        .map(|i| (&self.project.rundown.segments[i]).into())
+                        .collect(),
+                    cuts: cuts.clone(),
+                    status: RequestStatus::Waiting,
+                });
+                let mut ev = vec![Event::RecoveryRequested { by }];
+                if self.project.settings.lead_applies {
+                    ev.extend(self.apply_cuts(cuts));
+                }
+                ev
+            }
+            DeclineRecovery => match &mut self.request {
+                Some(r) if r.status == RequestStatus::Waiting => {
+                    r.status = RequestStatus::Declined;
+                    vec![Event::RecoveryDeclined]
+                }
+                _ => vec![],
+            },
+            UndoRecovery => {
+                let ahead = self.first_ahead();
+                let rundown = &mut self.project.rundown;
+                let mut undone = false;
+                for old in std::mem::take(&mut self.uncut) {
+                    if let Some(i) = rundown.index_of(old.id).filter(|&i| i >= ahead) {
+                        let seg = &mut rundown.segments[i];
+                        seg.planned = old.planned;
+                        seg.original_planned = old.original_planned;
+                        seg.dropped = old.dropped;
+                        undone = true;
+                    }
+                }
+                undone
+                    .then_some(Event::RecoveryUndone)
+                    .into_iter()
+                    .collect()
+            }
+            RestoreOriginals => {
+                let ahead = self.first_ahead();
+                let cut = self.project.rundown.segments.iter_mut().skip(ahead);
+                let mut restored = false;
+                for seg in cut.filter(|s| s.dropped || s.original_planned.is_some()) {
+                    seg.planned = seg.baseline();
+                    seg.original_planned = None;
+                    seg.dropped = false;
+                    restored = true;
+                }
+                self.uncut.clear();
+                restored
+                    .then_some(Event::RecoveryUndone)
+                    .into_iter()
+                    .collect()
+            }
+            SetLeadApplies { on } => {
+                self.project.settings.lead_applies = on;
                 vec![]
             }
             SetShowMode { mode } => {
@@ -599,6 +705,8 @@ impl Engine {
                 self.ledger.clear();
                 self.anchor_baseline = 0;
                 self.live_run = None;
+                self.uncut.clear();
+                self.request = None;
                 self.message = None;
                 self.blackout = false;
                 self.theme_rev += 1;
@@ -608,18 +716,148 @@ impl Engine {
                 vec![Event::ProjectLoaded, Event::CueChanged { index: None }]
             }
         };
-        if is_doc {
+        let rundown_changed = events.iter().any(|e| {
+            matches!(
+                e,
+                Event::RundownChanged
+                    | Event::ProjectLoaded
+                    | Event::RecoveryApplied { .. }
+                    | Event::RecoveryUndone
+            )
+        });
+        // A cue can change the rundown too, by bringing back a dropped segment.
+        if is_doc || rundown_changed {
             self.doc_rev += 1;
         }
-        if events
-            .iter()
-            .any(|e| matches!(e, Event::RundownChanged | Event::ProjectLoaded))
-        {
+        if rundown_changed {
             self.rundown_rev += 1;
+        }
+        if rundown_changed || events.iter().any(|e| matches!(e, Event::CueChanged { .. })) {
+            self.plan_stamp = Uuid::new_v4();
+            if let Some(r) = &mut self.request {
+                if r.status == RequestStatus::Waiting {
+                    r.status = RequestStatus::Lapsed;
+                }
+            }
         }
         events.extend(self.check_time_up(now));
         events.extend(self.check_phase(now));
         events
+    }
+
+    /// Index of the first segment that has not had its turn.
+    fn first_ahead(&self) -> usize {
+        self.current_index.map_or(0, |i| i + 1)
+    }
+
+    fn waiting_request(&self) -> Option<&RecoveryRequest> {
+        self.request
+            .as_ref()
+            .filter(|r| r.status == RequestStatus::Waiting)
+    }
+
+    fn check_recovery(&self, stamp: Uuid, cuts: &[Cut]) -> Result<(), String> {
+        if stamp != self.plan_stamp {
+            return Err("the show has moved on: look at the new options".into());
+        }
+        if cuts.is_empty() {
+            return Err("nothing was chosen".into());
+        }
+        check_cuts(&self.project.rundown, self.first_ahead(), cuts).map_err(Into::into)
+    }
+
+    /// Make cuts that [`Engine::check_recovery`] has passed.
+    fn apply_cuts(&mut self, cuts: Vec<Cut>) -> Vec<Event> {
+        if let Some(r) = &mut self.request {
+            if r.status == RequestStatus::Waiting {
+                r.status = if r.cuts == cuts {
+                    RequestStatus::Accepted
+                } else {
+                    RequestStatus::Declined
+                };
+            }
+        }
+        self.uncut.clear();
+        for cut in &cuts {
+            let Some(i) = self.project.rundown.index_of(cut.id) else {
+                continue;
+            };
+            let seg = &mut self.project.rundown.segments[i];
+            self.uncut.push(Uncut {
+                id: seg.id,
+                planned: seg.planned,
+                original_planned: seg.original_planned,
+                dropped: seg.dropped,
+            });
+            if cut.dropped {
+                seg.dropped = true;
+            } else {
+                seg.cut_to(cut.planned);
+            }
+        }
+        vec![Event::RecoveryApplied {
+            segments: cuts.len(),
+        }]
+    }
+
+    fn situation(&self, now: Instant, tod_ms: Option<i64>) -> Situation<'_> {
+        Situation {
+            rundown: &self.project.rundown,
+            current: self.current_cue(now),
+            now_ms: tod_ms,
+            armed: self.show_mode == ShowMode::Show,
+            behind_ms: self.behind_at_cue_end(now),
+        }
+    }
+
+    /// The duration-chain diff as it will be when the current cue ends.
+    fn behind_at_cue_end(&self, now: Instant) -> i64 {
+        let ending = self.current_segment().map_or(0, |seg| {
+            let elapsed = self.timer.elapsed(now).as_millis() as i64;
+            let left = self.timer.remaining_ms(seg.planned, now).max(0);
+            let baseline = seg.baseline().as_millis() as i64;
+            elapsed + left - baseline - (elapsed - baseline).max(0)
+        });
+        self.chain_diff_ms(now) + ending
+    }
+
+    /// What will be missed as things stand, and the ways to win time back.
+    /// `tod_ms` is the same show-day time of day [`Engine::snapshot_at`] takes.
+    pub fn recovery(&self, now: Instant, tod_ms: Option<i64>) -> RecoveryView {
+        let (goals, items, options) = self.situation(now, tod_ms).suggest();
+        let ahead = self.first_ahead();
+        let is_ahead = |id| {
+            self.project
+                .rundown
+                .index_of(id)
+                .is_some_and(|i| i >= ahead)
+        };
+        RecoveryView {
+            stamp: self.plan_stamp,
+            goals,
+            items,
+            options,
+            request: self.request.clone(),
+            can_undo: self.uncut.iter().any(|u| is_ahead(u.id)),
+            can_restore: self
+                .project
+                .rundown
+                .segments
+                .iter()
+                .skip(ahead)
+                .any(|s| s.dropped || s.original_planned.is_some()),
+        }
+    }
+
+    /// How the goals missed now would stand after these cuts.
+    pub fn recovery_outcome(
+        &self,
+        cuts: &[Cut],
+        now: Instant,
+        tod_ms: Option<i64>,
+    ) -> Result<Vec<Goal>, &'static str> {
+        check_cuts(&self.project.rundown, self.first_ahead(), cuts)?;
+        Ok(self.situation(now, tod_ms).outcome(cuts))
     }
 
     /// Periodic housekeeping: message expiry and phase-crossing events.
@@ -697,6 +935,11 @@ impl Engine {
                 }
             }
         }
+        self.chain_diff_ms(now)
+    }
+
+    /// The diff by durations alone, whatever the clock says.
+    fn chain_diff_ms(&self, now: Instant) -> i64 {
         crate::ledger::compute_diff(
             &self.ledger[self.anchor_baseline.min(self.ledger.len())..],
             &self.project.rundown,
@@ -769,11 +1012,10 @@ impl Engine {
                 total: self.project.rundown.segments.len(),
                 current: seg.map(cue_info),
                 next: self
-                    .current_index
-                    .map(|i| i + 1)
-                    .or(self.current_index.is_none().then_some(0))
-                    .and_then(|i| self.project.rundown.segments.get(i))
-                    .map(cue_info),
+                    .project
+                    .rundown
+                    .next_index(self.current_index)
+                    .map(|i| cue_info(&self.project.rundown.segments[i])),
             },
             message: self.message.as_ref().map(|m| MessageView {
                 text: m.text.clone(),
@@ -793,18 +1035,24 @@ impl Engine {
         }
     }
 
+    fn current_cue(&self, now: Instant) -> Option<CurrentCue> {
+        self.current_index
+            .zip(self.current_segment())
+            .map(|(index, seg)| CurrentCue {
+                index,
+                started: self.timer.is_running() || !self.timer.elapsed(now).is_zero(),
+                remaining_ms: self.timer.remaining_ms(seg.planned, now),
+            })
+    }
+
     /// The rundown with live start-time estimates (see [`crate::crew`]).
     /// `tod_ms` is the same show-day time of day [`Engine::snapshot_at`] takes.
     pub fn crew_view(&self, now: Instant, tod_ms: Option<i64>) -> CrewView {
-        let timer = self.current_segment().map(|seg| CrewTimer {
-            remaining_ms: self.timer.remaining_ms(seg.planned, now),
+        let current = self.current_cue(now);
+        let timer = current.map(|c| CrewTimer {
+            remaining_ms: c.remaining_ms,
             running: self.timer.is_running(),
             phase: self.phase(now),
-        });
-        let current = self.current_index.zip(timer).map(|(index, t)| CurrentCue {
-            index,
-            started: t.running || !self.timer.elapsed(now).is_zero(),
-            remaining_ms: t.remaining_ms,
         });
         let armed = self.show_mode == ShowMode::Show;
         let items = project_times(&self.project.rundown, current, tod_ms, armed);
@@ -824,6 +1072,7 @@ impl Engine {
             current_segment_id: self.current_segment().map(|s| s.id),
             runs: self.ledger.clone(),
             anchor_baseline: self.anchor_baseline,
+            uncut: self.uncut.clone(),
             timer_accumulated_ms: self.timer.elapsed(now).as_millis() as u64,
             timer_adjustment_ms: self.timer.adjustment_ms(),
             timer_was_running: self.timer.is_running(),
@@ -854,6 +1103,8 @@ impl Engine {
                 .filter(|&i| i < self.project.rundown.segments.len()));
         self.ledger = rs.runs.clone();
         self.anchor_baseline = rs.anchor_baseline.min(self.ledger.len());
+        self.uncut = rs.uncut.clone();
+        self.plan_stamp = Uuid::new_v4();
         // Re-link the live run; a Live entry whose segment no longer matches
         // the restored cue is closed as abandoned — never a dangling fact.
         self.live_run = None;

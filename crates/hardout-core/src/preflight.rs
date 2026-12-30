@@ -66,7 +66,7 @@ pub fn document_checks(project: &Project, asset_ids: &[String]) -> Vec<Preflight
     } else {
         let zero: Vec<_> = segs
             .iter()
-            .filter(|s| s.planned.is_zero())
+            .filter(|s| s.planned.is_zero() && !s.dropped)
             .map(|s| s.title.clone())
             .collect();
         if zero.is_empty() {
@@ -91,6 +91,7 @@ pub fn document_checks(project: &Project, asset_ids: &[String]) -> Vec<Preflight
     let t = project.settings.default_thresholds;
     let shortest = segs
         .iter()
+        .filter(|s| !s.dropped)
         .map(|s| s.planned)
         .filter(|d| !d.is_zero())
         .min();
@@ -246,7 +247,9 @@ fn schedule_check(project: &Project) -> Option<PreflightCheck> {
                 cursor = Some(start);
             }
         }
-        planned_since += seg.planned;
+        if !seg.dropped {
+            planned_since += seg.planned;
+        }
     }
 
     Some(if problems.is_empty() {

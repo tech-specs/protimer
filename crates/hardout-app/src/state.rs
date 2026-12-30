@@ -1,4 +1,4 @@
-use hardout_core::{CrewView, Engine, StateSnapshot};
+use hardout_core::{CrewView, Engine, RecoveryView, StateSnapshot};
 use hardout_persist::{Assets, RecoveryData};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -67,6 +67,8 @@ pub struct AppState {
     pub snap_tx: watch::Sender<Option<StateSnapshot>>,
     /// Latest crew view for the LAN crew page, refreshed about once a second.
     pub crew_tx: watch::Sender<Option<CrewView>>,
+    /// Ways to get back on time, for the operator window and show leads.
+    pub recovery_tx: watch::Sender<Option<RecoveryView>>,
     /// Running LAN server, if the operator enabled it.
     pub lan_server: Mutex<Option<hardout_server::ServerHandle>>,
     /// Whether the running LAN server was started with a PIN (for status UI).
@@ -95,6 +97,7 @@ impl AppState {
             recovery: Mutex::new(None),
             snap_tx: watch::channel(None).0,
             crew_tx: watch::channel(None).0,
+            recovery_tx: watch::channel(None).0,
             lan_server: Mutex::new(None),
             lan_pin_required: Mutex::new(false),
             display_beats: Mutex::new(HashMap::new()),

@@ -47,7 +47,8 @@
       }
     ],
     "schedule_policy": "flexible_rundown",
-    "time_up_bell": false
+    "time_up_bell": false,
+    "lead_applies": false
   },
   "rundown": {
     "segments": [
@@ -56,6 +57,9 @@
         "title": "Opening",
         "presenter": "",
         "planned": 600000,
+        "original_planned": null,
+        "dropped": false,
+        "protected": false,
         "notes": "",
         "thresholds": null,
         "scheduled_start": null,

@@ -32,7 +32,8 @@
   .len { color:var(--muted); font-size:14px; }
   .tag { grid-column:2 / -1; font-size:13px; }
   .cut { color:var(--red); font-weight:600; }
-  .past { opacity:.55; }
+  .past, .dropped { opacity:.55; }
+  .dropped .title { text-decoration:line-through; }
   .past .start { font-size:15px; font-weight:400; }
   .live, .standby { border-color:var(--accent); }
   .live .start, .standby .start { color:var(--accent); }
@@ -116,25 +117,28 @@ function add(parent, cls, text) {
 
 function row(item) {
   const li = document.createElement("li");
-  li.className = item.status;
+  li.className = item.dropped ? `${item.status} dropped` : item.status;
   li.dataset.id = item.id;
   const planned = item.planned_start_ms, expected = item.expected_start_ms;
-  const time = expected ?? planned;
+  const time = item.dropped ? null : expected ?? planned;
   const start = add(li, "start num", item.status === "live" ? "NOW" : time === null ? "–" : hhmm(time));
-  if (expected !== null && planned !== null && minute(expected) !== minute(planned)) {
-    const was = document.createElement("span");
-    was.className = "was";
-    was.textContent = hhmm(planned);
-    start.append(was);
-  }
+  const was = (parent, text) => {
+    const el = document.createElement("span");
+    el.className = "was";
+    el.textContent = text;
+    parent.append(el);
+  };
+  if (expected !== null && planned !== null && minute(expected) !== minute(planned)) was(start, hhmm(planned));
   add(li, "title", item.title || "Untitled");
-  add(li, "len", length(item.planned_ms));
+  const len = add(li, "len", length(item.planned_ms));
+  if (item.original_ms !== item.planned_ms) was(len, length(item.original_ms));
   if (item.presenter) add(li, "who", item.presenter);
   if (item.status === "live" || item.status === "standby") {
     add(li, "left num", "").id = "left";
     if (view.timer.phase === "overtime") add(li, "ends", "Over time");
     else if (item.expected_end_ms !== null) add(li, "ends", `Ends about ${hhmm(item.expected_end_ms)}`);
   }
+  if (item.dropped) add(li, "tag", "Dropped to get back on time");
   if (item.status === "standby") add(li, "tag", "Standing by");
   if (item.anchor && item.status === "upcoming") add(li, "tag", "Fixed start time");
   if (item.cut_needed_ms >= CUT_MS) add(li, "tag cut", `Items before this must lose ${cutLength(item.cut_needed_ms)}`);

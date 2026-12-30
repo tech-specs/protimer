@@ -7,10 +7,12 @@
     exportCsv,
     getConfig,
     getSnapshot,
+    getTimeRecovery,
     loadProject,
     onAutosaveHealth,
     onShowLog,
     onSnapshot,
+    onTimeRecovery,
     readCsvFile,
     readPastedRundown,
     runShowPreflight,
@@ -19,7 +21,8 @@
     type PreflightReport,
   } from "../lib/ipc";
   import { fmtClock, fmtTimer } from "../lib/format";
-  import type { ConfigView, RundownImport, StateSnapshot } from "../lib/types";
+  import { goalName, goalText } from "../lib/recovery";
+  import type { ConfigView, RecoveryView, RundownImport, StateSnapshot } from "../lib/types";
   import { ringBell } from "./bell";
   import { resolveKey } from "./keymap";
   import RundownPanel from "./RundownPanel.svelte";
@@ -29,6 +32,7 @@
   import SettingsPanel from "./SettingsPanel.svelte";
   import LanPanel from "./LanPanel.svelte";
   import ImportDialog from "./ImportDialog.svelte";
+  import RecoveryPanel, { type Confirm } from "./RecoveryPanel.svelte";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { invoke } from "@tauri-apps/api/core";
 
@@ -50,6 +54,10 @@
   let failure: string | null = $state(null);
   // Open import dialog; `result` is null until there is something to preview.
   let importing: { result: RundownImport | null } | null = $state(null);
+  // Ways to get back on time (`recovery` above is about crashes).
+  let backOnTime: RecoveryView | null = $state(null);
+  // A change to the running order the operator is being asked about.
+  let confirmCut: Confirm | null = $state(null);
   let lastRevs = "";
 
   async function refetchConfig() {
@@ -60,6 +68,7 @@
     (async () => {
       await refetchConfig();
       snapshot = await getSnapshot();
+      backOnTime ??= await getTimeRecovery();
       recovery = await checkRecovery();
     })();
     const unsubs = [
@@ -76,6 +85,7 @@
           refetchConfig();
         }
       }),
+      onTimeRecovery((view) => (backOnTime = view)),
       onShowLog((line) => {
         logLines = [...logLines.slice(-199), line];
       }),
@@ -100,10 +110,10 @@
   });
 
   function onKey(e: KeyboardEvent) {
-    // While importing, keys belong to the dialog: Space must press its
+    // While a dialog is open, keys belong to it: Space must press its
     // buttons, not start the show timer behind it.
-    if (importing) {
-      if (e.key === "Escape") importing = null;
+    if (importing || confirmCut) {
+      if (e.key === "Escape") importing = confirmCut = null;
       return;
     }
     const resolved = resolveKey(e);
@@ -205,7 +215,7 @@
     const field = document.activeElement;
     if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return;
     const text = e.clipboardData?.getData("text/plain") ?? "";
-    if (importing || !text.includes("\t")) return;
+    if (importing || confirmCut || !text.includes("\t")) return;
     e.preventDefault();
     importing = { result: await readPastedRundown(text) };
   }
@@ -234,6 +244,10 @@
   function armShowMode() {
     dispatch({ type: "set_show_mode", mode: "show" });
     preflight = null;
+  }
+
+  function showBackOnTime() {
+    document.getElementById("get-back-on-time")?.scrollIntoView({ block: "nearest" });
   }
 
   async function doExportCsv() {
@@ -286,6 +300,15 @@
               : "Autosave delayed"}
           </span>
         {/if}
+        {#if backOnTime?.request?.status === "waiting"}
+          <button class="time-chip asking" onclick={showBackOnTime}>
+            {backOnTime.request.by} asks to change the running order
+          </button>
+        {:else if backOnTime?.goals.length}
+          <button class="time-chip" onclick={showBackOnTime}>
+            {goalName(backOnTime.goals[0])}: {goalText(backOnTime.goals[0])}
+          </button>
+        {/if}
         <div class="clock mono">{fmtClock(snapshot.clock_ms)}</div>
       </div>
     </header>
@@ -302,6 +325,7 @@
       <div class="center">
         <TransportPanel {snapshot} />
         <MessagePanel {snapshot} settings={config.settings} bind:messageInput />
+        <RecoveryPanel view={backOnTime} bind:confirm={confirmCut} />
       </div>
       <div class="right">
         <OutputsPanel {config} />
@@ -522,6 +546,15 @@
     padding: 4px 10px;
     border-radius: 6px;
   }
+  .time-chip {
+    border-color: var(--amber);
+    color: var(--amber);
+  }
+  .time-chip.asking {
+    background: var(--amber);
+    color: #000;
+    font-weight: 700;
+  }
   .health-chip.failed {
     background: var(--red);
     color: #fff;
@@ -549,9 +582,11 @@
   }
   /* Panels keep their height and the column scrolls. Squeezed, they would
      spill over each other. */
+  .center,
   .right {
     overflow-y: auto;
   }
+  .center > :global(.panel),
   .right > :global(.panel) {
     flex-shrink: 0;
   }

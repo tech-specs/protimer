@@ -32,6 +32,16 @@ pub enum Event {
     },
     Flash,
     RundownChanged,
+    /// Upcoming segments were cut to get back on time.
+    RecoveryApplied {
+        segments: usize,
+    },
+    RecoveryRequested {
+        by: String,
+    },
+    RecoveryDeclined,
+    /// Cut segments have their earlier lengths back.
+    RecoveryUndone,
     ThemeChanged,
     LayoutsChanged,
     /// Draft saved or discarded — live outputs are unaffected (`layout_rev`

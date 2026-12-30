@@ -6,7 +6,7 @@
 
 use crate::state::{wall_ms, AppState};
 use chrono::Timelike;
-use hardout_core::{Command, CommandSource, Engine, Event, ShowMode, StateSnapshot};
+use hardout_core::{Command, CommandSource, Engine, Event, RecoveryView, ShowMode, StateSnapshot};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -21,12 +21,26 @@ pub fn snapshot_now(state: &AppState, engine: &mut Engine, now: Instant) -> Stat
     engine.snapshot_at(now, wall_ms(), Some(state.local_tod_ms(armed)))
 }
 
-/// Refresh what the LAN crew page serves. Requests read this copy, so however
+/// Refresh what the LAN pages serve. Requests read these copies, so however
 /// many phones are watching, none of them ever waits on (or holds) the engine.
-fn publish_crew(state: &AppState, engine: &Engine, now: Instant) {
+///
+/// Returns the ways to get back on time if they changed, for the operator
+/// window.
+fn publish_views(state: &AppState, engine: &Engine, now: Instant) -> Option<RecoveryView> {
     let armed = engine.show_mode() == ShowMode::Show;
-    let view = engine.crew_view(now, Some(state.local_tod_ms(armed)));
-    let _ = state.crew_tx.send_replace(Some(view));
+    let tod_ms = Some(state.local_tod_ms(armed));
+    let _ = state
+        .crew_tx
+        .send_replace(Some(engine.crew_view(now, tod_ms)));
+    let view = engine.recovery(now, tod_ms);
+    let previous = state.recovery_tx.send_replace(Some(view.clone()));
+    (previous.as_ref() != Some(&view)).then_some(view)
+}
+
+fn emit_recovery(app: &AppHandle, view: Option<RecoveryView>) {
+    if let Some(view) = view {
+        let _ = app.emit("time-recovery", &view);
+    }
 }
 
 /// Result of applying a command through the funnel — used for remote acks.
@@ -43,11 +57,11 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) ->
     let state = app.state::<AppState>();
     let now = Instant::now();
     let is_doc = cmd.mutates_document();
-    let (events, snapshot) = {
+    let (events, recovery, snapshot) = {
         let mut engine = crate::state::relock(&state.engine);
         let events = engine.apply_with_wall(cmd, now, wall_ms());
-        publish_crew(&state, &engine, now);
-        (events, snapshot_now(&state, &mut engine, now))
+        let recovery = publish_views(&state, &engine, now);
+        (events, recovery, snapshot_now(&state, &mut engine, now))
     };
     let rejected = events.iter().find_map(|e| match e {
         Event::CommandRejected { reason } => Some(reason.clone()),
@@ -76,6 +90,7 @@ pub fn dispatch_command(app: &AppHandle, cmd: Command, source: CommandSource) ->
     }
     let seq = snapshot.seq;
     emit_snapshot(app, snapshot);
+    emit_recovery(app, recovery);
     DispatchResult { seq, rejected }
 }
 
@@ -172,6 +187,11 @@ fn describe(event: &Event) -> String {
         BlackoutChanged { on } => format!("blackout {}", if *on { "ON" } else { "off" }),
         Flash => "displays flashed".into(),
         RundownChanged => "rundown edited".into(),
+        RecoveryApplied { segments: 1 } => "back on time: 1 segment cut".into(),
+        RecoveryApplied { segments } => format!("back on time: {segments} segments cut"),
+        RecoveryRequested { by } => format!("{by} asks to cut segments"),
+        RecoveryDeclined => "request to cut segments declined".into(),
+        RecoveryUndone => "cut segments restored".into(),
         ThemeChanged => "theme changed".into(),
         LayoutsChanged => "layouts published".into(),
         LayoutDraftChanged => "layout draft changed".into(),
@@ -209,7 +229,7 @@ pub fn spawn_tick_task(app: AppHandle) {
             interval.tick().await;
             let state = app.state::<AppState>();
             let now = Instant::now();
-            let (events, snapshot, should_emit) = {
+            let (events, recovery, snapshot, should_emit) = {
                 let mut engine = crate::state::relock(&state.engine);
                 let events = engine.tick(now);
                 let snapshot = snapshot_now(&state, &mut engine, now);
@@ -223,10 +243,10 @@ pub fn spawn_tick_task(app: AppHandle) {
                         None => (true, true),
                     }
                 };
-                if new_second {
-                    publish_crew(&state, &engine, now);
-                }
-                (events, snapshot, should_emit)
+                let recovery = new_second
+                    .then(|| publish_views(&state, &engine, now))
+                    .flatten();
+                (events, recovery, snapshot, should_emit)
             };
             for event in &events {
                 log_event(&app, event, CommandSource::System);
@@ -234,6 +254,7 @@ pub fn spawn_tick_task(app: AppHandle) {
             if should_emit {
                 emit_snapshot(&app, snapshot);
             }
+            emit_recovery(&app, recovery);
         }
     });
 }

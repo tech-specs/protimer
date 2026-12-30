@@ -7,15 +7,18 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Command,
   ConfigView,
+  Cut,
+  Goal,
   MonitorInfo,
+  RecoveryView,
   RundownImport,
   SegmentRun,
   StateSnapshot,
 } from "./types";
 
-export async function dispatch(cmd: Command, source = "operator_ui"): Promise<void> {
-  await invoke("dispatch", { cmd, source });
-}
+/** Resolves to the reason if the engine refused the command, else null. */
+export const dispatch = (cmd: Command, source = "operator_ui") =>
+  invoke<string | null>("dispatch", { cmd, source });
 
 export function onSnapshot(cb: (snap: StateSnapshot) => void): Promise<UnlistenFn> {
   let lastSeq = -1;
@@ -27,6 +30,13 @@ export function onSnapshot(cb: (snap: StateSnapshot) => void): Promise<UnlistenF
     }
   });
 }
+
+/** Changes to the ways to get back on time, about once a second when late. */
+export const onTimeRecovery = (cb: (view: RecoveryView) => void): Promise<UnlistenFn> =>
+  listen<RecoveryView>("time-recovery", (event) => cb(event.payload));
+export const getTimeRecovery = () => invoke<RecoveryView | null>("get_time_recovery");
+/** How the goals would stand after these cuts. Changes nothing. */
+export const previewCuts = (cuts: Cut[]) => invoke<Goal[]>("preview_cuts", { cuts });
 
 export function onShowLog(cb: (line: string) => void): Promise<UnlistenFn> {
   return listen<string>("show-log", (event) => cb(event.payload));

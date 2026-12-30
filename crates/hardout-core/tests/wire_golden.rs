@@ -62,6 +62,21 @@ fn command_variants() {
         ("cmd_blackout", Command::Blackout { on: true }),
         ("cmd_set_time_up_bell", Command::SetTimeUpBell { on: true }),
         (
+            "cmd_apply_recovery",
+            Command::ApplyRecovery {
+                stamp: uuid::Uuid::nil(),
+                cuts: vec![Cut {
+                    id: seg_id,
+                    planned: Duration::from_secs(300),
+                    dropped: false,
+                }],
+            },
+        ),
+        ("cmd_undo_recovery", Command::UndoRecovery),
+        ("cmd_restore_originals", Command::RestoreOriginals),
+        ("cmd_decline_recovery", Command::DeclineRecovery),
+        ("cmd_set_lead_applies", Command::SetLeadApplies { on: true }),
+        (
             "cmd_assign_layout",
             Command::AssignLayout {
                 window: "display-1".into(),
@@ -140,6 +155,45 @@ fn crew_view_shape() {
     golden("crew_view", &view);
     let json = serde_json::to_string(&view).unwrap();
     let _back: CrewView = serde_json::from_str(&json).unwrap();
+}
+
+#[test]
+fn recovery_shape() {
+    let id = |n| SegmentId(uuid::Uuid::from_u128(n));
+    let mut segments = vec![
+        Segment::new("Keynote", Duration::from_secs(1200)).at(TimeOfDay(540)),
+        Segment::new("Panel", Duration::from_secs(900)),
+        Segment::new("Satellite", Duration::from_secs(300))
+            .at(TimeOfDay(575))
+            .anchored(),
+    ];
+    for (n, seg) in segments.iter_mut().enumerate() {
+        seg.id = id(n as u128);
+    }
+    let mut project = Project::default();
+    project.rundown.segments = segments;
+
+    let mut engine = Engine::new(project);
+    let t0 = Instant::now();
+    engine.apply(Command::StartTimer, t0);
+    // 09:04: four minutes too much for the 09:35 anchor.
+    let now_ms = Some(32_640_000);
+    let options = engine.recovery(t0, now_ms);
+    engine.apply(
+        Command::RequestRecovery {
+            stamp: options.stamp,
+            cuts: options.options[0].cuts.clone(),
+            by: "Dana".into(),
+        },
+        t0,
+    );
+    let mut view = engine.recovery(t0, now_ms);
+    assert_eq!(view.goals[0].over_ms, 240_000);
+    view.stamp = uuid::Uuid::nil();
+    golden("recovery", &view);
+    let json = serde_json::to_string(&view).unwrap();
+    let back: RecoveryView = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, view);
 }
 
 #[test]

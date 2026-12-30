@@ -5,7 +5,7 @@
 //! [`TimeOfDay`](crate::TimeOfDay) speaks, so a phone's own clock and time
 //! zone never matter.
 
-use crate::rundown::{Rundown, SegmentId};
+use crate::rundown::{Rundown, Segment, SegmentId};
 use crate::snapshot::{Phase, ShowMode};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -28,6 +28,10 @@ pub struct CrewItem {
     pub title: String,
     pub presenter: String,
     pub planned_ms: u64,
+    /// The length in the plan; differs once the item is cut.
+    pub original_ms: u64,
+    /// Cut from the show altogether.
+    pub dropped: bool,
     pub status: CrewStatus,
     /// Holds its scheduled time whatever runs long before it.
     pub anchor: bool,
@@ -80,38 +84,85 @@ fn ms(d: Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
+/// The part of a segment the projection needs, in ms.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Slot {
+    /// The length the plan was made with.
+    pub original: i64,
+    pub planned: i64,
+    pub scheduled: Option<i64>,
+    /// A hard anchor that can hold.
+    pub anchor: bool,
+    pub dropped: bool,
+}
+
+impl Slot {
+    /// The time it is expected to take.
+    pub fn length(&self) -> i64 {
+        if self.dropped {
+            0
+        } else {
+            self.planned
+        }
+    }
+}
+
+impl From<&Segment> for Slot {
+    fn from(seg: &Segment) -> Self {
+        Self {
+            original: ms(seg.baseline()),
+            planned: ms(seg.planned),
+            scheduled: seg.scheduled_start.map(|t| t.as_ms()),
+            anchor: seg.is_hard_anchor(),
+            dropped: seg.dropped,
+        }
+    }
+}
+
+/// Where one segment falls. See [`CrewItem`] for the fields they share.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Times {
+    pub status: CrewStatus,
+    pub planned_start: Option<i64>,
+    pub start: Option<i64>,
+    pub end: Option<i64>,
+    /// Anchors ahead only: how far what comes before runs past its start
+    /// (negative = time to spare).
+    pub over_ms: Option<i64>,
+}
+
 /// Project every start and end from where the show is right now.
 ///
 /// - An item follows straight on from the one before it, but never starts
 ///   before its own scheduled time: gaps in the plan absorb lateness.
 /// - A hard anchor starts on time regardless; what doesn't fit before it is
-///   reported as `cut_needed_ms`.
+///   reported as `over_ms`.
 /// - Nothing is expected in the past: an overrunning or paused item pushes
 ///   the rest along with the clock.
 /// - Before the first cue the plan stands, unless the show is `armed` and
 ///   its start time has gone by.
+/// - The plan keeps the original lengths; the estimate uses the current ones
+///   and passes over dropped items.
 ///
 /// `now_ms` is `None` when the caller has no wall clock; only the plan is
 /// filled in then.
-pub fn project_times(
-    rundown: &Rundown,
+pub(crate) fn project_slots(
+    slots: &[Slot],
     current: Option<CurrentCue>,
     now_ms: Option<i64>,
     armed: bool,
-) -> Vec<CrewItem> {
+) -> Vec<Times> {
     // Where the previous item ends, by the plan and by the estimate.
     let mut plan_end: Option<i64> = None;
     let mut expected_end: Option<i64> = None;
 
-    rundown
-        .segments
+    slots
         .iter()
         .enumerate()
-        .map(|(idx, seg)| {
-            let planned = ms(seg.planned);
-            let scheduled = seg.scheduled_start.map(|t| t.as_ms());
+        .map(|(idx, slot)| {
+            let scheduled = slot.scheduled;
             let planned_start = scheduled.or(plan_end);
-            plan_end = planned_start.map(|t| t.saturating_add(planned));
+            plan_end = planned_start.map(|t| t.saturating_add(slot.original));
 
             let status = match current {
                 Some(c) if idx < c.index => CrewStatus::Past,
@@ -119,16 +170,25 @@ pub fn project_times(
                 Some(c) if idx == c.index => CrewStatus::Standby,
                 _ => CrewStatus::Upcoming,
             };
+            if slot.dropped && status == CrewStatus::Upcoming {
+                return Times {
+                    status,
+                    planned_start,
+                    start: None,
+                    end: None,
+                    over_ms: None,
+                };
+            }
 
-            let mut cut_needed = 0;
+            let mut over_ms = None;
             let start = now_ms.and_then(|now| match status {
                 CrewStatus::Past | CrewStatus::Live => None,
                 CrewStatus::Standby => Some(scheduled.unwrap_or(now).max(now)),
                 CrewStatus::Upcoming if current.is_none() && !armed => planned_start,
                 CrewStatus::Upcoming => {
                     let start = match (expected_end, scheduled) {
-                        (Some(prev), Some(at)) if seg.is_hard_anchor() => {
-                            cut_needed = prev.saturating_sub(at).max(0);
+                        (Some(prev), Some(at)) if slot.anchor => {
+                            over_ms = Some(prev.saturating_sub(at));
                             Some(at)
                         }
                         (Some(prev), Some(at)) => Some(prev.max(at)),
@@ -142,22 +202,44 @@ pub fn project_times(
                 CrewStatus::Past => None,
                 CrewStatus::Live => now_ms.map(|t| t.saturating_add(left)),
                 CrewStatus::Standby => start.map(|t| t.saturating_add(left)),
-                CrewStatus::Upcoming => start.map(|t| t.saturating_add(planned)),
+                CrewStatus::Upcoming => start.map(|t| t.saturating_add(slot.planned)),
             };
             expected_end = end;
-
-            CrewItem {
-                id: seg.id,
-                title: seg.title.clone(),
-                presenter: seg.presenter.clone(),
-                planned_ms: seg.planned.as_millis() as u64,
+            Times {
                 status,
-                anchor: seg.is_hard_anchor(),
-                planned_start_ms: planned_start,
-                expected_start_ms: start,
-                expected_end_ms: end,
-                cut_needed_ms: cut_needed,
+                planned_start,
+                start,
+                end,
+                over_ms,
             }
+        })
+        .collect()
+}
+
+/// The rundown as the crew sees it, timed by [`project_slots`].
+pub fn project_times(
+    rundown: &Rundown,
+    current: Option<CurrentCue>,
+    now_ms: Option<i64>,
+    armed: bool,
+) -> Vec<CrewItem> {
+    let slots: Vec<Slot> = rundown.segments.iter().map(Slot::from).collect();
+    project_slots(&slots, current, now_ms, armed)
+        .into_iter()
+        .zip(&rundown.segments)
+        .map(|(times, seg)| CrewItem {
+            id: seg.id,
+            title: seg.title.clone(),
+            presenter: seg.presenter.clone(),
+            planned_ms: seg.planned.as_millis() as u64,
+            original_ms: seg.baseline().as_millis() as u64,
+            dropped: seg.dropped,
+            status: times.status,
+            anchor: seg.is_hard_anchor(),
+            planned_start_ms: times.planned_start,
+            expected_start_ms: times.start,
+            expected_end_ms: times.end,
+            cut_needed_ms: times.over_ms.unwrap_or(0).max(0),
         })
         .collect()
 }
@@ -170,15 +252,16 @@ impl CrewView {
         now_ms: Option<i64>,
         items: Vec<CrewItem>,
     ) -> Self {
-        let last = items.last();
-        let planned_end_ms = last.and_then(|i| {
+        let planned_end_ms = items.last().and_then(|i| {
             i.planned_start_ms
-                .map(|t| t.saturating_add(i.planned_ms as i64))
+                .map(|t| t.saturating_add(i.original_ms as i64))
         });
-        let expected_end_ms = last.and_then(|i| i.expected_end_ms);
+        // The last item may be dropped, which leaves the end to those before.
+        let expected_end_ms = items.iter().rev().find_map(|i| i.expected_end_ms);
         let late = |expected: Option<i64>, planned: Option<i64>| Some(expected? - planned?);
         let late_ms = match items
             .iter()
+            .filter(|i| !i.dropped)
             .find(|i| matches!(i.status, CrewStatus::Standby | CrewStatus::Upcoming))
         {
             Some(next) => late(next.expected_start_ms, next.planned_start_ms),
@@ -200,7 +283,7 @@ impl CrewView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rundown::{Segment, TimeOfDay};
+    use crate::rundown::TimeOfDay;
 
     fn at(h: i64, m: i64) -> i64 {
         (h * 60 + m) * 60_000

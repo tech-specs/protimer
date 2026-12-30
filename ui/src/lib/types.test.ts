@@ -4,8 +4,17 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Command, CrewView, Layout, Project, StateSnapshot, Theme } from "./types";
+import type {
+  Command,
+  CrewView,
+  Layout,
+  Project,
+  RecoveryView,
+  StateSnapshot,
+  Theme,
+} from "./types";
 import { fmtShowDayTime, fmtTimeOfDay, parseTimeOfDay } from "./format";
+import { changeText, goalText } from "./recovery";
 
 const FIXTURES = join(__dirname, "../../../crates/hardout-core/tests/fixtures/wire");
 
@@ -50,8 +59,25 @@ describe("wire contract", () => {
     expect(anchor.status).toBe("upcoming");
     expect(anchor.expected_start_ms).toBe(anchor.planned_start_ms);
     expect(anchor.cut_needed_ms).toBe(300000);
+    expect(anchor.original_ms).toBe(anchor.planned_ms);
+    expect(anchor.dropped).toBe(false);
     // The operator's notes never leave the machine this way.
     expect(live).not.toHaveProperty("notes");
+  });
+
+  it("recovery options parse with expected shape", () => {
+    const view = load<RecoveryView>("recovery");
+    const [goal] = view.goals;
+    expect(goal.title).toBe("Satellite");
+    expect(goalText(goal)).toBe("4 min over");
+    const [trim, drop] = view.options;
+    expect(trim.kind).toBe("trim_evenly");
+    expect(goalText(trim.goals[0])).toBe("on time");
+    expect(changeText(view.items, trim.cuts[0])).toBe("Panel 15:00 → 11:00");
+    expect(goalText(drop.goals[0])).toBe("11 min to spare");
+    expect(changeText(view.items, drop.cuts[0])).toBe("Panel dropped");
+    expect(view.request?.status).toBe("waiting");
+    expect(view.request?.items[0].id).toBe(view.request?.cuts[0].id);
   });
 
   it("command fixtures parse as tagged unions", () => {

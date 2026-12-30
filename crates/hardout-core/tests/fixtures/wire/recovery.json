@@ -1,0 +1,78 @@
+{
+  "stamp": "00000000-0000-0000-0000-000000000000",
+  "goals": [
+    {
+      "anchor": "00000000-0000-0000-0000-000000000002",
+      "title": "Satellite",
+      "at_ms": 34500000,
+      "over_ms": 240000
+    }
+  ],
+  "items": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "title": "Panel",
+      "planned_ms": 900000,
+      "can_drop": true
+    }
+  ],
+  "options": [
+    {
+      "kind": "trim_evenly",
+      "cuts": [
+        {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "planned_ms": 660000,
+          "dropped": false
+        }
+      ],
+      "goals": [
+        {
+          "anchor": "00000000-0000-0000-0000-000000000002",
+          "title": "Satellite",
+          "at_ms": 34500000,
+          "over_ms": 0
+        }
+      ]
+    },
+    {
+      "kind": "drop_one",
+      "cuts": [
+        {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "planned_ms": 900000,
+          "dropped": true
+        }
+      ],
+      "goals": [
+        {
+          "anchor": "00000000-0000-0000-0000-000000000002",
+          "title": "Satellite",
+          "at_ms": 34500000,
+          "over_ms": -660000
+        }
+      ]
+    }
+  ],
+  "request": {
+    "by": "Dana",
+    "items": [
+      {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "title": "Panel",
+        "planned_ms": 900000,
+        "can_drop": true
+      }
+    ],
+    "cuts": [
+      {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "planned_ms": 660000,
+        "dropped": false
+      }
+    ],
+    "status": "waiting"
+  },
+  "can_undo": false,
+  "can_restore": false
+}

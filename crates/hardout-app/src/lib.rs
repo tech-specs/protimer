@@ -80,6 +80,8 @@ pub fn run() {
             commands::get_config,
             commands::get_rundown,
             commands::get_run_ledger,
+            commands::get_time_recovery,
+            commands::preview_cuts,
             commands::list_monitors,
             commands::open_output,
             commands::close_output,

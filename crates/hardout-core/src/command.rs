@@ -1,9 +1,11 @@
 use crate::layout::{Layout, Theme};
 use crate::project::{Project, SchedulePolicy};
+use crate::recovery::Cut;
 use crate::rundown::{Rundown, Segment, SegmentId, Thresholds};
 use crate::snapshot::ShowMode;
 use crate::timer::TrtMode;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// THE control surface. Operator UI, keyboard, HTTP, WebSocket, and OSC all
 /// serialize into this enum and converge on one mpsc into the engine actor.
@@ -107,6 +109,33 @@ pub enum Command {
     SetTimeUpBell {
         on: bool,
     },
+
+    // Getting back on time. Allowed in Show Mode, the one change to the
+    // rundown that is: during the show is when it is needed.
+    /// Make these cuts, if the rundown and the cue are still what they were
+    /// worked out for.
+    ApplyRecovery {
+        stamp: Uuid,
+        cuts: Vec<Cut>,
+    },
+    /// A show lead asks for these cuts. Waits for the operator, unless
+    /// [`Command::SetLeadApplies`] is on.
+    RequestRecovery {
+        stamp: Uuid,
+        cuts: Vec<Cut>,
+        by: String,
+    },
+    DeclineRecovery,
+    /// Take back the last cuts, for segments that have not started since.
+    UndoRecovery,
+    /// Give every segment ahead its original length, and bring back dropped
+    /// ones.
+    RestoreOriginals,
+    /// Let a show lead's choice apply without asking the operator.
+    SetLeadApplies {
+        on: bool,
+    },
+
     /// Arm/disarm Show Mode (session authority; not part of the project doc).
     SetShowMode {
         mode: ShowMode,
@@ -168,6 +197,7 @@ impl Command {
             | ClearMessage
             | Blackout { .. }
             | FlashDisplays
+            | DeclineRecovery
             | SetShowMode { .. } => false,
             // SetTrtMode also flips the live clock mode, but it persists into
             // project settings — document.
@@ -182,6 +212,11 @@ impl Command {
             | SetAutoStart { .. }
             | SetSchedulePolicy { .. }
             | SetTimeUpBell { .. }
+            | ApplyRecovery { .. }
+            | RequestRecovery { .. } // may apply right away
+            | UndoRecovery
+            | RestoreOriginals
+            | SetLeadApplies { .. }
             | UpsertLayout { .. }
             | PublishLayout { .. }
             | DiscardLayoutDraft { .. }

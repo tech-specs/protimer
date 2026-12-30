@@ -5,7 +5,7 @@
 //! is the effective one for schedule math.
 
 use crate::project::SchedulePolicy;
-use crate::rundown::{Rundown, SegmentId};
+use crate::rundown::{Rundown, Segment, SegmentId};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use uuid::Uuid;
@@ -66,6 +66,11 @@ pub struct SegmentRun {
 /// - `Skipped` -> Flexible: 0; Fixed: `+planned`.
 /// - no run, index &lt; current cue (jumped over) -> Flexible: 0; Fixed:
 ///   `+planned`.
+/// - dropped to get back on time -> `−planned` once passed: that is the time
+///   won.
+///
+/// `planned` is the length the plan was made with ([`Segment::baseline`]), so
+/// finishing a segment that was cut counts as winning time.
 ///
 /// `closed_before` is the rundown index of the hard anchor the diff restarted
 /// at (0 when there is none). Slots before it were settled when the anchor
@@ -94,8 +99,15 @@ pub fn compute_diff(
         .iter()
         .enumerate()
         .map(|(idx, seg)| {
-            let planned = seg.planned.as_millis() as i64;
+            let planned = seg.baseline().as_millis() as i64;
+            // The operator has advanced past this slot.
+            let past = idx >= closed_before && current_index.is_some_and(|ci| idx < ci);
             let latest = ledger.iter().rev().find(|r| r.segment_id == seg.id);
+            let ran = latest
+                .is_some_and(|r| matches!(r.outcome, RunOutcome::Live | RunOutcome::Completed));
+            if seg.dropped && !ran {
+                return if past { -planned } else { 0 };
+            }
             match latest {
                 Some(run) => match run.outcome {
                     RunOutcome::Live => {
@@ -109,14 +121,10 @@ pub fn compute_diff(
                         SchedulePolicy::FixedSchedule => planned,
                     },
                 },
-                None => {
-                    // Jumped-over: operator has advanced past this slot.
-                    let past = idx >= closed_before && current_index.is_some_and(|ci| idx < ci);
-                    match (policy, past) {
-                        (SchedulePolicy::FixedSchedule, true) => planned,
-                        _ => 0,
-                    }
-                }
+                None => match (policy, past) {
+                    (SchedulePolicy::FixedSchedule, true) => planned,
+                    _ => 0,
+                },
             }
         })
         .sum()
@@ -134,9 +142,9 @@ pub fn compute_diff(
 ///
 /// Returns `None` when the segment has no scheduled start, leaving the
 /// caller on the duration-chain path.
-pub fn clock_diff(segment: &crate::rundown::Segment, now_ms: i64) -> Option<i64> {
+pub fn clock_diff(segment: &Segment, now_ms: i64) -> Option<i64> {
     let start = segment.scheduled_start?.as_ms();
-    let due_end = start + segment.planned.as_millis() as i64;
+    let due_end = start + segment.baseline().as_millis() as i64;
     Some(now_ms - due_end)
 }
 

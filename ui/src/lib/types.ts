@@ -81,6 +81,8 @@ export interface CrewItem {
   title: string;
   presenter: string;
   planned_ms: number;
+  original_ms: number; // the length in the plan; differs once cut
+  dropped: boolean;
   status: "past" | "standby" | "live" | "upcoming";
   anchor: boolean;
   planned_start_ms: number | null;
@@ -100,6 +102,49 @@ export interface CrewView {
   items: CrewItem[];
 }
 
+// ---- Getting back on time ----
+
+export interface Cut {
+  id: string;
+  planned_ms: number; // the new length; ignored when dropped
+  dropped: boolean;
+}
+
+/// Something the show is about to miss.
+export interface Goal {
+  anchor: string | null; // null = the end of the show
+  title: string;
+  at_ms: number | null; // since midnight on the show day
+  over_ms: number; // negative = time to spare
+}
+
+export interface RecoveryItem {
+  id: string;
+  title: string;
+  planned_ms: number;
+  can_drop: boolean;
+}
+
+export type OptionKind = "trim_evenly" | "fewest_changes" | "drop_one";
+
+export interface RecoveryRequest {
+  by: string;
+  items: RecoveryItem[];
+  cuts: Cut[];
+  status: "waiting" | "accepted" | "declined" | "lapsed";
+}
+
+export interface RecoveryView {
+  /// Cuts are only accepted with the stamp they were worked out for.
+  stamp: string;
+  goals: Goal[]; // empty when on time
+  items: RecoveryItem[];
+  options: { kind: OptionKind; cuts: Cut[]; goals: Goal[] }[];
+  request: RecoveryRequest | null;
+  can_undo: boolean;
+  can_restore: boolean;
+}
+
 export type SchedulePolicy = "flexible_rundown" | "fixed_schedule";
 
 // ---- Rundown / project ----
@@ -114,6 +159,9 @@ export interface Segment {
   title: string;
   presenter: string;
   planned: number; // ms
+  original_planned: number | null; // set once cut to get back on time
+  dropped: boolean; // passed over by Next and Prev
+  protected: boolean; // never cut to get back on time
   notes: string;
   thresholds: Thresholds | null;
   /// Wall-clock start as minutes since local midnight; null = follows the
@@ -153,6 +201,7 @@ export interface Settings {
   message_presets: MessagePreset[];
   schedule_policy: SchedulePolicy;
   time_up_bell: boolean;
+  lead_applies: boolean;
 }
 
 export interface MonitorRef {
@@ -270,6 +319,11 @@ export type Command =
   | { type: "set_auto_start"; on: boolean }
   | { type: "set_schedule_policy"; policy: SchedulePolicy }
   | { type: "set_time_up_bell"; on: boolean }
+  | { type: "apply_recovery"; stamp: string; cuts: Cut[] }
+  | { type: "decline_recovery" }
+  | { type: "undo_recovery" }
+  | { type: "restore_originals" }
+  | { type: "set_lead_applies"; on: boolean }
   | { type: "set_show_mode"; mode: ShowMode }
   | { type: "upsert_layout"; layout: Layout }
   | { type: "publish_layout"; id: string }

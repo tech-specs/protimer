@@ -68,6 +68,10 @@ pub struct Settings {
     /// Ring a bell on the operator's computer when a segment's time runs out.
     #[serde(default)]
     pub time_up_bell: bool,
+    /// A show lead's choice for getting back on time applies without asking
+    /// the operator.
+    #[serde(default)]
+    pub lead_applies: bool,
 }
 
 fn default_true() -> bool {
@@ -83,6 +87,7 @@ impl Default for Settings {
             message_presets: default_presets(),
             schedule_policy: SchedulePolicy::default(),
             time_up_bell: false,
+            lead_applies: false,
         }
     }
 }
