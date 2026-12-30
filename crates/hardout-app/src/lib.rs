@@ -33,7 +33,8 @@ pub fn run() {
     let old_autosave_dir = data_dir.join("ProTimer").join("autosave");
 
     let app_state = AppState::new(autosave_dir.clone());
-    // Offer recovery if the previous session did not exit cleanly.
+    // Offer recovery if a session did not exit cleanly. With one in both
+    // folders, the old one waits for the next launch rather than being dropped.
     *crate::state::relock(&app_state.recovery) = [autosave_dir, old_autosave_dir]
         .iter()
         .find_map(|dir| hardout_persist::load_recovery(dir));
