@@ -687,3 +687,36 @@ async fn pins_that_would_open_too_much_are_refused() {
         assert_eq!(cfg.check_pins().is_ok(), fine, "{control}/{lead}/{crew}");
     }
 }
+
+#[tokio::test]
+async fn a_half_sent_command_does_not_outlive_the_server() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    let addr = handle.http_addr;
+    let body = r#"{"type":"next_cue"}"#;
+    let request = format!(
+        "POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    // One stalls within the headers, the other within the body.
+    let mut stalled = Vec::new();
+    for sent in [20, request.len() - 5] {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(&request.as_bytes()[..sent]).await.unwrap();
+        stalled.push((stream, sent));
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    handle.stop();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("the port is free for a restart");
+    for (mut stream, sent) in stalled {
+        let _ = stream.write_all(&request.as_bytes()[sent..]).await;
+        let mut answer = Vec::new();
+        let read = tokio::time::timeout(Duration::from_secs(1), stream.read_to_end(&mut answer));
+        assert!(read.await.is_ok(), "still connected after {sent} bytes");
+        assert!(cmd_rx.try_recv().is_err(), "still ran after {sent} bytes");
+    }
+}

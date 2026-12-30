@@ -35,12 +35,6 @@ The bell's timing and the paste feature are adapted from
 [ProTimer](https://github.com/srdjankotarlic/protimer) by Srdjan Kotarlic, and
 the browser output is inspired by it, with thanks. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-### Fixed
-
-- **Stop server** now disconnects everyone. Phones and scripts that were already
-  connected used to stay connected and could still run the show, even after a
-  restart with a new PIN.
-
 ## 0.2.0
 
 The first packaged release, for Windows, macOS and Linux.
@@ -101,6 +95,9 @@ Security:
 - A malformed OSC packet could crash the app.
 - A web page from another site could send commands to a control server that
   had no PIN.
+- **Stop server** now disconnects everyone. Phones and scripts that were already
+  connected used to stay connected and could still run the show, even after a
+  restart with a new PIN.
 - An extreme time adjustment could bypass the one-hour limit.
 - Updated `cookie` to 0.18.3.
 
