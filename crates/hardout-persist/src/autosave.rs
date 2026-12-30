@@ -226,7 +226,7 @@ mod tests {
             current_index: Some(0),
             current_segment_id: None,
             runs: vec![],
-            anchor_baseline: 0,
+            anchor_baseline: Some(0),
             uncut: vec![],
             timer_accumulated_ms: 30_000,
             timer_adjustment_ms: 0,
