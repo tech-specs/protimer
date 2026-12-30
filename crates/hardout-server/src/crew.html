@@ -47,15 +47,34 @@
   button { background:#1f6feb; color:#fff; font-weight:600; }
   #note { color:var(--muted); text-align:center; margin-top:20vh; }
   .stale ol, .stale #late, .stale #end { opacity:.45; }
+  #lead { margin-top:12px; padding:12px; border:1px solid var(--amber); border-radius:10px; background:var(--panel); }
+  #lead h2 { margin:0 0 6px; font-size:17px; }
+  #lead p { margin:6px 0; }
+  #lines { margin-top:12px; }
+  #lead .options { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin-top:8px; }
+  #lead .options button { margin:0; padding:10px; font-size:15px; text-align:left; background:#21262d; font-weight:400; }
+  #lead .options button[aria-pressed="true"] { border-color:var(--accent); background:#10314f; }
+  #lead .options strong, #lead .options span { display:block; }
+  .line { display:grid; grid-template-columns:1fr 48px 5.4em 48px; gap:6px; align-items:center; padding:8px 0;
+          border-top:1px solid var(--border); }
+  .line .what { overflow-wrap:anywhere; }
+  .line .what span { display:block; color:var(--muted); font-size:13px; }
+  .line output { text-align:center; font-size:17px; }
+  .line button { margin:0; padding:0; height:44px; background:#21262d; color:var(--fg); }
+  .line label { grid-column:1 / -1; display:flex; align-items:center; gap:8px; font-size:15px; min-height:32px; }
+  .line input { width:22px; height:22px; margin:0; }
+  button:disabled { opacity:.4; }
+  .plain { background:none; color:var(--muted); font-size:14px; font-weight:400; }
   [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <form id="pinform" hidden>
-  <label for="pin">Enter the crew PIN</label>
+  <label for="pin" id="pinlabel">Enter the crew PIN</label>
   <input id="pin" type="password" inputmode="numeric" autocomplete="off">
-  <button>Show the rundown</button>
-  <p id="pinbad" class="red" role="alert" hidden>That PIN didn't work.</p>
+  <button>Continue</button>
+  <button type="button" id="pincancel" class="plain" hidden>Cancel</button>
+  <p id="pinbad" class="red" role="alert" hidden></p>
 </form>
 <p id="note">Connecting…</p>
 <main id="main" hidden>
@@ -65,21 +84,49 @@
     <div id="end"></div>
     <div id="lost" role="alert" hidden></div>
   </header>
+  <section id="lead" aria-labelledby="leadtitle" hidden>
+    <h2 id="leadtitle">Get back on time</h2>
+    <div id="goals"></div>
+    <p id="answer" role="status" hidden></p>
+    <div id="options" class="options" role="group" aria-label="Ways to get back on time"></div>
+    <div id="draft" hidden>
+      <div id="lines"></div>
+      <div id="outcome" role="status"></div>
+      <label for="by">Your name, for the operator</label>
+      <input id="by" maxlength="40" autocomplete="name">
+      <button id="ask"></button>
+    </div>
+  </section>
   <ol id="items"></ol>
+  <button id="leadtoggle" class="plain">Show lead</button>
 </main>
 <script>
-// View only: this page never sends a command. Times come from the show
+// View only, except that a show lead may ask for a way to get back on time
+// (see "Show lead" below). Nothing here runs the show. Times come from the show
 // machine as ms since midnight on the show day; this device's clock is used
 // only to count between updates.
 const POLL_MS = 2000, LOST_MS = 7000;
 const $ = (id) => document.getElementById(id);
 let view = null, gotAt = 0, currentId = null, timer = null, waitingForPin = false;
 
-let pin = null;
-try { pin = sessionStorage.getItem("crewPin"); } catch {}
-function keepPin(value) {
-  pin = value;
-  try { value === null ? sessionStorage.removeItem("crewPin") : sessionStorage.setItem("crewPin", value); } catch {}
+// Kept for this tab only, and only if the browser allows it.
+function recall(key) { try { return sessionStorage.getItem(key); } catch { return null; } }
+function keep(key, value) {
+  try { value === null ? sessionStorage.removeItem(key) : sessionStorage.setItem(key, value); } catch {}
+}
+let pin = recall("crewPin");
+function keepPin(value) { pin = value; keep("crewPin", value); }
+
+async function call(path, body, withPin = pin) {
+  const abort = new AbortController();
+  const giveUp = setTimeout(() => abort.abort(), 4000);
+  try {
+    return await fetch(path, {
+      method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+      cache: "no-store", signal: abort.signal,
+      headers: withPin === null ? {} : { "X-HardOut-Pin": withPin },
+    });
+  } finally { clearTimeout(giveUp); }
 }
 
 const two = (n) => String(n).padStart(2, "0");
@@ -102,9 +149,9 @@ function length(ms) {
   return [h && `${h} h`, m && `${m} min`, s % 60 && `${s % 60} s`].filter(Boolean).join(" ") || "0 min";
 }
 
-// Under half a minute over is not worth an alarm; above that, round up.
+// To the nearest minute, so under half a minute over is no alarm.
 const CUT_MS = 30000;
-const cutLength = (ms) => length(Math.ceil(ms / 60000) * 60000);
+const cutLength = (ms) => length(minute(ms) * 60000);
 
 // Rundown text comes from imported files, so it only ever goes in as text.
 function add(parent, cls, text) {
@@ -161,7 +208,8 @@ function render() {
   $("items").replaceChildren(...view.items.map(row));
   if (!view.items.length) add($("items"), "who", "The rundown is empty.");
   const current = view.items.find((i) => i.status === "live" || i.status === "standby");
-  if (current && current.id !== currentId) {
+  // Not under the hands of a show lead who is choosing.
+  if (current && current.id !== currentId && !lead) {
     document.querySelector(`li[data-id="${current.id}"]`).scrollIntoView({ block: "start" });
   }
   currentId = current ? current.id : null;
@@ -183,30 +231,43 @@ function tick() {
   if (lost) $("lost").textContent = `Not connected. These times are ${length(Math.round(age / 1000) * 1000)} old.`;
 }
 
-function askForPin(wrong) {
+const WRONG = "That PIN didn't work.", TOO_MANY = "Too many wrong PINs. Try again in a minute.";
+
+function askForPin(problem, forLead = false) {
   waitingForPin = true;
   view = null;
   $("main").hidden = $("note").hidden = true;
   $("pinform").hidden = false;
-  $("pinbad").hidden = !wrong;
+  $("pinform").dataset.lead = forLead ? "1" : "";
+  $("pinlabel").textContent = forLead ? "Enter the show lead PIN" : "Enter the crew PIN";
+  $("pincancel").hidden = !forLead;
+  badPin(problem);
   $("pin").value = "";
   $("pin").focus();
+}
+function badPin(problem) {
+  $("pinbad").hidden = !problem;
+  $("pinbad").textContent = problem ?? "";
+}
+function pinDone() {
+  waitingForPin = false;
+  $("pinform").hidden = true;
+  $("note").hidden = false;
+  poll();
 }
 
 async function poll() {
   clearTimeout(timer);
   if (document.hidden || waitingForPin) return;
-  const abort = new AbortController();
-  const giveUp = setTimeout(() => abort.abort(), 4000);
   try {
-    const res = await fetch("/api/v1/crew", {
-      cache: "no-store", signal: abort.signal,
-      headers: pin === null ? {} : { "X-HardOut-Pin": pin },
-    });
-    if (res.status === 401) {
-      const wrong = pin !== null;
+    const [res] = await Promise.all([call("/api/v1/crew"), lead && pollLead()]);
+    if (waitingForPin) return;
+    // Someone else at this address may be guessing PINs. One that worked before
+    // is still good, so just keep trying.
+    if (res.status === 401 || (res.status === 429 && !view)) {
+      const problem = res.status === 429 ? TOO_MANY : pin === null ? null : WRONG;
       keepPin(null);
-      askForPin(wrong);
+      askForPin(problem);
       return;
     }
     if (res.ok) {
@@ -216,24 +277,254 @@ async function poll() {
       $("main").hidden = false;
       render();
     }
-  } catch { /* the banner says so once the data is old */ } finally {
-    clearTimeout(giveUp);
-  }
+  } catch { /* the banner says so once the data is old */ }
   clearTimeout(timer);
   timer = setTimeout(poll, POLL_MS);
 }
 
-$("pinform").addEventListener("submit", (e) => {
+$("pinform").addEventListener("submit", async (e) => {
   e.preventDefault();
   // Header values must be plain ASCII; anything else can't be the PIN.
   const value = $("pin").value.trim();
-  if (!/^[\x20-\x7e]+$/.test(value)) { $("pinbad").hidden = false; return; }
-  keepPin(value);
-  waitingForPin = false;
-  $("pinform").hidden = true;
-  $("note").hidden = false;
-  poll();
+  if (!/^[\x20-\x7e]+$/.test(value)) return badPin(WRONG);
+  // The PIN in use stays until the lead PIN has proved itself.
+  if ($("pinform").dataset.lead) {
+    const problem = await tryLead(value);
+    if (problem) return badPin(problem);
+  } else {
+    keepPin(value);
+  }
+  pinDone();
 });
+$("pincancel").addEventListener("click", pinDone);
+
+// ---- Show lead: pick a way to get back on time ----
+// Off until asked for, so a screen backstage never shows the options.
+
+const NAMES = { trim_evenly: "Trim evenly", fewest_changes: "Fewest changes", drop_one: "Drop one" };
+const ANSWERS = {
+  waiting: "Sent. Waiting for the operator.",
+  accepted: "Done. The running order has been changed.",
+  declined: "The operator chose not to make this change.",
+  lapsed: "The show moved on before the operator answered.",
+};
+let lead = recall("lead") !== null, plan = null, draft = null, previews = 0;
+// `asked`: the latest request came from this page. `sent` counts requests.
+let asked = false, notice = null, sent = 0;
+$("by").value = recall("leadName") ?? "";
+
+/** Null once in; otherwise what went wrong. */
+async function tryLead(candidate) {
+  try {
+    const res = await call("/api/v1/recovery", null, candidate);
+    if (res.status === 401) return WRONG;
+    if (res.status === 429) return TOO_MANY;
+  } catch { return "Not connected. Try again."; }
+  keepPin(candidate);
+  setLead(true);
+  return null;
+}
+function setLead(on) {
+  lead = on;
+  keep("lead", on ? "1" : null);
+  plan = draft = notice = null;
+  asked = false;
+  $("lead").hidden = true;
+  $("leadtoggle").textContent = on ? "Leave show lead" : "Show lead";
+}
+$("leadtoggle").addEventListener("click", async () => {
+  if (lead) return setLead(false);
+  // The PIN in use may do, or there may be none.
+  if (await tryLead(pin)) askForPin(null, true); else poll();
+});
+
+async function pollLead() {
+  const before = sent;
+  const res = await call("/api/v1/recovery");
+  if (res.status === 401) return setLead(false);
+  const next = res.ok ? await res.json() : null;
+  // From before a request was sent, it would show the answer to an older one.
+  if (next && lead && before === sent) showPlan(next);
+}
+
+function goalText(goal) {
+  const m = minute(goal.over_ms);
+  return m > 0 ? `${m} min over` : m < 0 ? `${-m} min to spare` : "on time";
+}
+const goalName = (goal) =>
+  (goal.anchor === null ? "End of show" : goal.title) + (goal.at_ms === null ? "" : ` ${hhmm(goal.at_ms)}`);
+const goalClass = (goal) => goal.over_ms >= CUT_MS ? "amber" : "green";
+
+// Rebuild only what reads differently, so that a poll never takes the button
+// from under a finger.
+function fill(el, key, build) {
+  key = JSON.stringify(key);
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.replaceChildren();
+  build(el);
+}
+function showGoals(el, goals) {
+  fill(el, goals.map((g) => [goalName(g), goalText(g)]), () => {
+    for (const goal of goals) add(el, goalClass(goal), `${goalName(goal)}: ${goalText(goal)}`);
+  });
+}
+
+function showPlan(next) {
+  if (draft && (draft.stamp !== next.stamp || !next.goals.length)) {
+    if (next.goals.length) notice = "The show moved on. Look at the new options.";
+    draft = null;
+  }
+  plan = next;
+  $("lead").hidden = false;
+  showGoals($("goals"), plan.goals);
+  if (!plan.goals.length) fill($("goals"), "none", (el) => add(el, "", "On time. Nothing to win back."));
+  const status = plan.request?.status;
+  // An answer is for whoever asked; a waiting request concerns every lead.
+  const answer = notice ?? (status && (asked || status === "waiting") ? ANSWERS[status] : null);
+  $("answer").hidden = !answer;
+  if ($("answer").textContent !== answer) $("answer").textContent = answer;
+  showOptions();
+  showDraft();
+}
+
+function showOptions() {
+  const what = (o) => o.cuts.length > 1 ? `${o.cuts.length} items shorter` : changeText(o.cuts[0]);
+  const waiting = plan.request?.status === "waiting";
+  const shown = waiting ? [] : plan.options;
+  const key = shown.map((o) => [o.kind, what(o), o.goals.map(goalText)]);
+  fill($("options"), [key, plan.goals.length > 0, waiting], (el) => {
+    for (const option of shown) {
+      const button = document.createElement("button");
+      button.dataset.kind = option.kind;
+      const name = document.createElement("strong");
+      name.textContent = NAMES[option.kind];
+      button.append(name);
+      for (const [cls, text] of [["", what(option)], ...option.goals.map((g) =>
+        [goalClass(g), option.goals.length > 1 ? `${goalName(g)}: ${goalText(g)}` : goalText(g)])]) {
+        const line = document.createElement("span");
+        line.className = cls;
+        line.textContent = text;
+        button.append(line);
+      }
+      button.addEventListener("click", () => choose(option.kind));
+      el.append(button);
+    }
+    if (plan.goals.length && !waiting && !shown.length) add(el, "", "Nothing left that may be cut.");
+    if (shown.length) {
+      const none = document.createElement("button");
+      none.dataset.kind = "";
+      none.textContent = "Change nothing";
+      none.addEventListener("click", () => { draft = null; showOptions(); showDraft(); });
+      el.append(none);
+    }
+  });
+  for (const button of $("options").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.kind === (draft?.kind ?? "")));
+  }
+}
+function changeText(cut) {
+  const item = plan.items.find((i) => i.id === cut.id);
+  return cut.dropped ? `${item.title} dropped` : `${item.title} ${length(item.planned_ms)} → ${length(cut.planned_ms)}`;
+}
+
+function choose(kind) {
+  const option = plan.options.find((o) => o.kind === kind);
+  asked = false;
+  notice = null;
+  $("answer").hidden = true;
+  draft = {
+    kind, stamp: plan.stamp, goals: option.goals,
+    lines: plan.items.map((item) => {
+      const cut = option.cuts.find((c) => c.id === item.id);
+      const dropped = cut?.dropped ?? false;
+      return { item, dropped, minutes: cut && !dropped ? (item.planned_ms - cut.planned_ms) / 60000 : 0 };
+    }),
+  };
+  showOptions();
+  showDraft();
+}
+const cutsOf = (d) => d.lines.filter((l) => l.dropped || l.minutes > 0).map((l) => ({
+  id: l.item.id, dropped: l.dropped, planned_ms: l.item.planned_ms - (l.dropped ? 0 : l.minutes * 60000),
+}));
+
+function showDraft() {
+  $("draft").hidden = !draft;
+  if (!draft) { delete $("lines").dataset.key; return; }
+  fill($("lines"), [draft.stamp, draft.kind], (el) => draft.lines.forEach((line) => el.append(lineRow(line))));
+  $("ask").textContent = plan.lead_applies ? "Change it now" : "Ask the operator";
+  preview();
+}
+function lineRow(line) {
+  const row = document.createElement("div");
+  row.className = "line";
+  const what = add(row, "what", line.item.title || "Untitled");
+  const was = document.createElement("span");
+  was.textContent = `now ${length(line.item.planned_ms)}`;
+  what.append(was);
+  // By hand, an item can be cut down to one minute.
+  const most = Math.max(0, Math.floor(line.item.planned_ms / 60000) - 1);
+  const step = (sign, by, label) => {
+    const button = document.createElement("button");
+    button.textContent = sign;
+    button.setAttribute("aria-label", `${label}: ${line.item.title}`);
+    button.addEventListener("click", () => { line.minutes += by; update(); preview(); });
+    return button;
+  };
+  const less = step("−", 1, "One minute shorter"), more = step("+", -1, "One minute longer");
+  const now = document.createElement("output");
+  row.append(less, now, more);
+  if (line.item.can_drop) {
+    const label = document.createElement("label"), box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = line.dropped;
+    box.addEventListener("change", () => { line.dropped = box.checked; update(); preview(); });
+    label.append(box, "Drop it");
+    row.append(label);
+  }
+  function update() {
+    now.textContent = line.dropped ? "dropped" : length(line.item.planned_ms - line.minutes * 60000);
+    less.disabled = line.dropped || line.minutes >= most;
+    more.disabled = line.dropped || line.minutes <= 0;
+  }
+  update();
+  return row;
+}
+
+async function preview() {
+  const cuts = cutsOf(draft), mine = ++previews;
+  $("ask").disabled = !cuts.length;
+  showGoals($("outcome"), draft.goals);
+  try {
+    const res = await call("/api/v1/recovery/preview", { cuts });
+    const goals = res.ok ? await res.json() : null;
+    // A newer choice may have overtaken this answer.
+    if (goals && mine === previews && draft) showGoals($("outcome"), draft.goals = goals);
+  } catch { /* the banner says so once the data is old */ }
+}
+
+$("ask").addEventListener("click", async () => {
+  const cuts = cutsOf(draft), by = $("by").value.trim(), stamp = draft.stamp;
+  if (plan.lead_applies && !confirm(["Change the running order now?", ...cuts.map(changeText)].join("\n"))) return;
+  keep("leadName", by || null);
+  $("ask").disabled = true;
+  let next = plan;
+  try {
+    const res = await call("/api/v1/recovery/request", { stamp, cuts, by });
+    sent++;
+    if (res.ok) {
+      next = await res.json();
+      asked = true;
+      draft = notice = null;
+    } else {
+      const why = res.status === 409 ? (await res.json()).reason : "it could not be sent";
+      notice = `${why[0].toUpperCase()}${why.slice(1)}.`;
+    }
+  } catch { notice = "No answer from the show computer. Check whether it was sent before you try again."; }
+  showPlan(next);
+});
+
+setLead(lead);
 document.addEventListener("visibilitychange", poll);
 setInterval(tick, 250);
 poll();

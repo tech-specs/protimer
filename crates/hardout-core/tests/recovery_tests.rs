@@ -556,7 +556,7 @@ fn a_lead_asks_and_the_operator_answers() {
     // One at a time.
     let cmd = ask(&s, "Sam");
     let events = s.apply(cmd);
-    assert!(rejection(&events).unwrap().contains("from Dana"));
+    assert!(rejection(&events).unwrap().contains("already waiting"));
 
     s.ok(Command::DeclineRecovery);
     assert_eq!(status(&s), Some(RequestStatus::Declined));
@@ -565,7 +565,7 @@ fn a_lead_asks_and_the_operator_answers() {
     let cmd = ask(&s, "");
     s.ok(cmd);
     let request = s.view().request.unwrap();
-    assert_eq!(request.by, "the show lead");
+    assert_eq!(request.by, "");
     let (stamp, cuts) = (s.view().stamp, request.cuts);
     s.ok(Command::ApplyRecovery { stamp, cuts });
     assert_eq!(status(&s), Some(RequestStatus::Accepted));

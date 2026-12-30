@@ -535,19 +535,13 @@ impl Engine {
                 if let Err(reason) = self.check_recovery(stamp, &cuts) {
                     return vec![Event::CommandRejected { reason }];
                 }
-                if let Some(waiting) = self.waiting_request() {
+                if self.request_waiting() {
                     return vec![Event::CommandRejected {
-                        reason: format!(
-                            "a request from {} is already waiting for the operator",
-                            waiting.by
-                        ),
+                        reason: "another request is already waiting for the operator".into(),
                     }];
                 }
                 let by: String = by.chars().filter(|c| !c.is_control()).take(40).collect();
-                let by = match by.trim() {
-                    "" => "the show lead".to_string(),
-                    name => name.to_string(),
-                };
+                let by = by.trim().to_string();
                 self.request = Some(RecoveryRequest {
                     by: by.clone(),
                     items: cuts
@@ -750,10 +744,10 @@ impl Engine {
         self.current_index.map_or(0, |i| i + 1)
     }
 
-    fn waiting_request(&self) -> Option<&RecoveryRequest> {
+    fn request_waiting(&self) -> bool {
         self.request
             .as_ref()
-            .filter(|r| r.status == RequestStatus::Waiting)
+            .is_some_and(|r| r.status == RequestStatus::Waiting)
     }
 
     fn check_recovery(&self, stamp: Uuid, cuts: &[Cut]) -> Result<(), String> {
@@ -838,6 +832,7 @@ impl Engine {
             items,
             options,
             request: self.request.clone(),
+            lead_applies: self.project.settings.lead_applies,
             can_undo: self.uncut.iter().any(|u| is_ahead(u.id)),
             can_restore: self
                 .project

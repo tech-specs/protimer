@@ -9,14 +9,19 @@ OSC** in the operator console, or at launch with environment variables:
 | `HARDOUT_LAN_PORT=4590` | Start HTTP/WebSocket on this port. Required for the others. |
 | `HARDOUT_OSC_PORT=4591` | Also listen for OSC on this UDP port. |
 | `HARDOUT_LAN_PIN=1234` | Require this PIN from HTTP and WebSocket clients. |
-| `HARDOUT_LAN_CREW_PIN=5678` | A second PIN that opens only the [crew page](#crew-page) and the [browser output](#browser-output). Needs `HARDOUT_LAN_PIN`, and must differ from it. |
+| `HARDOUT_LAN_LEAD_PIN=3456` | A PIN for a [show lead](#show-lead): the crew page, the browser output, and asking for a way to get back on time. |
+| `HARDOUT_LAN_CREW_PIN=5678` | A PIN that opens only the [crew page](#crew-page) and the [browser output](#browser-output). |
+
+The lead and crew PINs need `HARDOUT_LAN_PIN`, and all PINs must differ.
 
 It listens on every network interface of the machine. **Without a PIN, anyone
 who can reach the port can run the show, and OSC never has a PIN.** Keep it on
 an isolated show network. See [SECURITY.md](../SECURITY.md).
 
 Traffic is plain HTTP, so the PIN keeps out casual visitors, not someone
-capturing packets on the same network.
+capturing packets on the same network. Ten different wrong PINs from one address
+within a minute lock that address out until the minute is over. Repeating the
+same wrong PIN counts once.
 
 ## Browser remote
 
@@ -45,6 +50,23 @@ the browser remote and run the show.**
 
 The page updates every two seconds and says so when it loses its connection.
 
+## Show lead
+
+A show lead or producer can choose how to get back on time without touching the
+timer. Set a **lead PIN**. They open the crew page, press **Show lead** at the
+bottom and enter it.
+
+When the show runs late, the page then offers the same choices as the operator's
+**Get back on time** panel. The lead picks one, adjusts it, sees how it would
+come out, and presses **Ask the operator**. The running order changes only when
+the operator accepts. One request can wait at a time, and it lapses when the
+show moves on.
+
+To let the lead's changes apply at once, turn on **Show lead can cut time
+without asking** in the show settings. Only the operator can undo them.
+
+The lead PIN gives no other control. The control PIN works here too.
+
 ## Browser output
 
 Any published layout as a web page: a browser source in OBS or vMix, a smart
@@ -61,7 +83,7 @@ http://<machine-ip>:4590/output?layout=builtin.overlay&transparent=1#pin=5678
 |---|---|
 | `layout` | Layout id. `builtin.overlay` is a small timer in the bottom right corner. Default: `builtin.stage` |
 | `transparent=1` | See-through background, to lay the timer over video |
-| `#pin=` | The crew PIN, or the control PIN. Prefer the crew PIN: anyone who sees the address can read it. Browsers do not send this part with the page request or write it to server logs |
+| `#pin=` | Any of the PINs. Prefer the crew PIN: anyone who sees the address can read it. Browsers do not send this part with the page request or write it to server logs |
 
 In OBS, add a **Browser** source with this address, width 1920 and height 1080.
 
@@ -73,7 +95,7 @@ In OBS, add a **Browser** source with this address, width 1920 and height 1080.
   reconnects by itself either way.
 
 Scripts can open the same stream at `ws://<machine-ip>:4590/ws/v1/output`. It
-works like the [WebSocket](#websocket) below, but accepts either PIN and
+works like the [WebSocket](#websocket) below, but accepts any of the PINs and
 ignores commands.
 
 ## HTTP
@@ -81,9 +103,12 @@ ignores commands.
 | Method and path | Purpose |
 |---|---|
 | `GET /api/v1/state` | Current show state as JSON |
-| `GET /api/v1/crew` | The rundown with live start times; accepts either PIN |
-| `GET /api/v1/output` | Theme and published layouts for the browser output; accepts either PIN |
 | `POST /api/v1/command` | Run one command |
+| `GET /api/v1/crew` | The rundown with live start times; accepts any of the PINs |
+| `GET /api/v1/output` | Theme and published layouts for the browser output; accepts any of the PINs |
+| `GET /api/v1/recovery` | [Ways to get back on time](#getting-back-on-time); lead or control PIN |
+| `POST /api/v1/recovery/preview` | How a set of cuts would come out; lead or control PIN |
+| `POST /api/v1/recovery/request` | Ask the operator for a set of cuts; lead or control PIN |
 
 `/api/state` and `/api/command` are aliases kept for existing button mappings.
 If a PIN is set, send it in the `X-HardOut-Pin` header.
@@ -110,16 +135,18 @@ nothing.
 | 200 | `applied` |
 | 409 | `rejected`: the engine refused it; the body has a `reason` |
 | 400 | Not valid JSON, not an allowed command, or a value out of range |
-| 401 | PIN missing or wrong |
+| 401 | PIN missing or wrong, or it does not open this |
 | 403 | A web page from another site tried to send a command |
 | 413 | Body larger than 64 KB |
+| 429 | Too many wrong PINs from this address; try again in a minute |
 | 503 | The app is not ready |
 | 504 | No answer from the engine within 2 seconds |
 
 ## Commands
 
-The same list applies to HTTP and WebSocket. Anything else, such as editing
-the rundown, loading a project or changing layouts, cannot be done remotely.
+The same list applies to HTTP and WebSocket. Anything else, such as loading a
+project or changing layouts, cannot be done remotely. The one way to change the
+rundown is [getting back on time](#getting-back-on-time).
 
 | `type` | Other fields | Limits |
 |---|---|---|
@@ -182,6 +209,28 @@ The fields most integrations need:
 `expected_start_ms`, `expected_end_ms` and `cut_needed_ms`. Times are
 milliseconds since midnight on the show day, so 02:30 the next morning is
 `95400000`. A time that is unknown or no longer applies is null.
+
+### Getting back on time
+
+`GET /api/v1/recovery` returns:
+
+| Field | Meaning |
+|---|---|
+| `stamp` | Identifies this state of the rundown; send it with a request |
+| `goals` | What the show is running over: `title`, `at_ms`, `over_ms`, and `anchor` (segment id, or null for the end of the show). Empty when on time |
+| `items` | What may still be cut: `id`, `title`, `planned_ms`, `can_drop` |
+| `options` | Suggestions: `kind` (`trim_evenly`, `fewest_changes` or `drop_one`), `cuts`, and the `goals` as they would then stand |
+| `request` | The latest request, or null: `by`, `items`, `cuts`, and `status` (`waiting`, `accepted`, `declined` or `lapsed`) |
+| `lead_applies` | Whether a request applies at once |
+| `can_undo`, `can_restore` | Whether the operator can undo the last change or restore the original lengths |
+
+A cut is `{"id":"…","planned_ms":1680000,"dropped":false}`, where `planned_ms`
+is the new length.
+
+- `preview` takes `{"cuts":[…]}`, returns the `goals` and changes nothing.
+- `request` takes `{"stamp":"…","cuts":[…],"by":"Dana"}`; `by` is optional. It
+  returns the updated view, or 409 with a `reason` if the show has moved on or
+  another request is waiting.
 
 ## OSC
 

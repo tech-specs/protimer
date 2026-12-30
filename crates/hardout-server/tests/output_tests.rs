@@ -38,9 +38,16 @@ async fn spawn(
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
     let snap_tx = watch::channel(Some(snapshot_with_notes())).0;
     let crew_tx = watch::channel(None).0;
-    let handle = start(cfg, cmd_tx, snap_tx.clone(), crew_tx, common::fake_output())
-        .await
-        .unwrap();
+    let handle = start(
+        cfg,
+        cmd_tx,
+        snap_tx.clone(),
+        crew_tx,
+        common::fake_recovery(),
+        common::fake_output(),
+    )
+    .await
+    .unwrap();
     (handle, cmd_rx, snap_tx)
 }
 

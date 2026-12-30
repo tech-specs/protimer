@@ -6,7 +6,9 @@
 
 use crate::state::{wall_ms, AppState};
 use chrono::Timelike;
-use hardout_core::{Command, CommandSource, Engine, Event, RecoveryView, ShowMode, StateSnapshot};
+use hardout_core::{
+    Command, CommandSource, Cut, Engine, Event, Goal, RecoveryView, ShowMode, StateSnapshot,
+};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -35,6 +37,15 @@ fn publish_views(state: &AppState, engine: &Engine, now: Instant) -> Option<Reco
     let view = engine.recovery(now, tod_ms);
     let previous = state.recovery_tx.send_replace(Some(view.clone()));
     (previous.as_ref() != Some(&view)).then_some(view)
+}
+
+/// How things would stand after these cuts. Changes nothing.
+pub fn preview_cuts(state: &AppState, cuts: &[Cut]) -> Result<Vec<Goal>, String> {
+    let engine = crate::state::relock(&state.engine);
+    let armed = engine.show_mode() == ShowMode::Show;
+    engine
+        .recovery_outcome(cuts, Instant::now(), Some(state.local_tod_ms(armed)))
+        .map_err(Into::into)
 }
 
 fn emit_recovery(app: &AppHandle, view: Option<RecoveryView>) {
@@ -189,7 +200,8 @@ fn describe(event: &Event) -> String {
         RundownChanged => "rundown edited".into(),
         RecoveryApplied { segments: 1 } => "back on time: 1 segment cut".into(),
         RecoveryApplied { segments } => format!("back on time: {segments} segments cut"),
-        RecoveryRequested { by } => format!("{by} asks to cut segments"),
+        RecoveryRequested { by } if by.is_empty() => "show lead asks to cut segments".into(),
+        RecoveryRequested { by } => format!("show lead {by} asks to cut segments"),
         RecoveryDeclined => "request to cut segments declined".into(),
         RecoveryUndone => "cut segments restored".into(),
         ThemeChanged => "theme changed".into(),

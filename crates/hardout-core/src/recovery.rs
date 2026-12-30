@@ -98,7 +98,8 @@ pub enum RequestStatus {
 /// What a show lead asked the operator to do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoveryRequest {
-    /// As typed by whoever asked: only their role is certain.
+    /// The name as typed by whoever asked, or empty: only their role is
+    /// certain.
     pub by: String,
     /// The items to be cut, as they were when asked.
     pub items: Vec<RecoveryItem>,
@@ -117,6 +118,8 @@ pub struct RecoveryView {
     pub items: Vec<RecoveryItem>,
     pub options: Vec<RecoveryOption>,
     pub request: Option<RecoveryRequest>,
+    /// A show lead's choice applies without asking the operator.
+    pub lead_applies: bool,
     pub can_undo: bool,
     /// Something ahead is still shorter than planned, or dropped.
     pub can_restore: bool,

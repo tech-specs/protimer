@@ -9,15 +9,18 @@
   } from "../lib/format";
   import type { Segment, SegmentRun, StateSnapshot } from "../lib/types";
   import { invoke } from "@tauri-apps/api/core";
+  import type { Snippet } from "svelte";
 
   let {
     snapshot,
     selectedIndex = $bindable(0),
     selectedId = $bindable(null),
+    notice,
   }: {
     snapshot: StateSnapshot;
     selectedIndex: number;
     selectedId: string | null;
+    notice?: Snippet; // beside the title, which never scrolls away
   } = $props();
 
   // The rundown itself isn't in the 10 Hz snapshot (it can be large);
@@ -194,7 +197,10 @@
 </script>
 
 <div class="panel rundown">
-  <h2>Rundown</h2>
+  <div class="title">
+    <h2>Rundown</h2>
+    {@render notice?.()}
+  </div>
   <div class="list">
     {#each segments as seg, i (seg.id)}
       <div
@@ -331,6 +337,18 @@
 </div>
 
 <style>
+  /* As high with a notice as without, so that the rows below never move. */
+  .title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+  .title h2 {
+    flex-shrink: 0;
+  }
   .rundown {
     min-height: 0;
   }

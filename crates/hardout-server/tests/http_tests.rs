@@ -34,12 +34,14 @@ async fn spawn_server(
             http_addr: "127.0.0.1:0".parse().unwrap(),
             osc_addr: osc.then(|| "127.0.0.1:0".parse().unwrap()),
             pin,
+            lead_pin: None,
             crew_pin: None,
             auth_timeout: Duration::from_millis(300),
         },
         cmd_tx,
         snap_tx.clone(),
         watch::channel(None).0,
+        common::fake_recovery(),
         common::fake_output(),
     )
     .await
@@ -75,13 +77,23 @@ async fn http_post_from(
     body: &str,
     origin: Option<&str>,
 ) -> (u16, String) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let origin = origin
         .map(|o| format!("Origin: {o}\r\n"))
         .unwrap_or_default();
+    http_post_with(addr, path, body, &origin).await
+}
+
+/// `headers`: whole header lines, line ends included.
+async fn http_post_with(
+    addr: std::net::SocketAddr,
+    path: &str,
+    body: &str,
+    headers: &str,
+) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(req.as_bytes()).await.unwrap();
@@ -367,6 +379,7 @@ async fn spawn_crew_server(
         cmd_tx,
         snap_tx,
         watch::channel(Some(view)).0,
+        common::fake_recovery(),
         common::fake_output(),
     )
     .await?;
@@ -417,17 +430,10 @@ async fn crew_pin_opens_the_crew_view_and_nothing_else() {
     }
 
     // Commands: refused over HTTP and over an authenticating WebSocket.
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let body = r#"{"type":"next_cue"}"#;
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-    let req = format!(
-        "POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nX-HardOut-Pin: 5678\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream.write_all(req.as_bytes()).await.unwrap();
-    let mut reply = String::new();
-    stream.read_to_string(&mut reply).await.unwrap();
-    assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+    let next = r#"{"type":"next_cue"}"#;
+    let pin = "X-HardOut-Pin: 5678\r\n";
+    let (status, _) = http_post_with(addr, "/api/v1/command", next, pin).await;
+    assert_eq!(status, 401);
 
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/v1"))
         .await
@@ -481,4 +487,200 @@ async fn a_kept_open_connection_ends_with_the_server() {
             .is_err(),
         "still listening"
     );
+}
+
+async fn spawn_lead_server() -> (hardout_server::ServerHandle, mpsc::Receiver<RemoteRequest>) {
+    let mut cfg = ServerCfg::new("127.0.0.1:0".parse().unwrap(), None, Some("1234".into()));
+    cfg.lead_pin = Some("3456".into());
+    cfg.crew_pin = Some("5678".into());
+    let (cmd_tx, cmd_rx) = mpsc::channel(64);
+    let handle = start(
+        cfg,
+        cmd_tx,
+        watch::channel(Some(sample_snapshot())).0,
+        watch::channel(None).0,
+        common::fake_recovery(),
+        common::fake_output(),
+    )
+    .await
+    .unwrap();
+    (handle, cmd_rx)
+}
+
+const LEAD: &str = "X-HardOut-Pin: 3456\r\n";
+
+/// The options as a lead's page reads them.
+async fn options(addr: std::net::SocketAddr) -> hardout_core::RecoveryView {
+    let (status, body) = http_get(addr, "/api/v1/recovery", Some("3456")).await;
+    assert_eq!(status, 200);
+    serde_json::from_str(&body).unwrap()
+}
+
+#[tokio::test]
+async fn the_lead_pin_opens_the_options_and_no_control() {
+    let (handle, mut cmd_rx) = spawn_lead_server().await;
+    let addr = handle.http_addr;
+    assert!(handle.lead_pin_set);
+    for (pin, want) in [
+        (Some("3456"), 200),
+        (Some("1234"), 200),
+        (Some("5678"), 401),
+        (Some("0000"), 401),
+        (None, 401),
+    ] {
+        let (status, body) = http_get(addr, "/api/v1/recovery", pin).await;
+        assert_eq!(status, want, "options with {pin:?}");
+        assert_eq!(body.contains("Lunch"), want == 200);
+    }
+    // 503: let in, but this server has no crew view yet.
+    let (status, _) = http_get(addr, "/api/v1/crew", Some("3456")).await;
+    assert_eq!(status, 503);
+    let (status, _) = http_get(addr, "/api/v1/output", Some("3456")).await;
+    assert_eq!(status, 200);
+
+    let (status, _) = http_get(addr, "/api/v1/state", Some("3456")).await;
+    assert_eq!(status, 401);
+    let next = r#"{"type":"next_cue"}"#;
+    let (status, _) = http_post_with(addr, "/api/v1/command", next, LEAD).await;
+    assert_eq!(status, 401);
+    let mut ws = common::ws_connect(&handle, "/ws/v1").await;
+    assert_eq!(
+        common::next_json(&mut ws).await.unwrap()["type"],
+        "auth_required"
+    );
+    use futures_util::SinkExt;
+    let auth = r#"{"type":"authenticate","pin":"3456"}"#;
+    ws.send(auth.into()).await.unwrap();
+    assert_eq!(
+        common::next_json(&mut ws).await.unwrap()["type"],
+        "auth_failed"
+    );
+    assert!(cmd_rx.try_recv().is_err(), "no command may get through");
+}
+
+#[tokio::test]
+async fn a_lead_can_try_numbers_and_ask_for_them() {
+    let (handle, cmd_rx) = spawn_lead_server().await;
+    let addr = handle.http_addr;
+    let view = options(addr).await;
+    assert_eq!(view.goals[0].over_ms, 600_000);
+
+    // Trying changes nothing and says how it would come out.
+    let mut cut = view.options[0].cuts[0];
+    cut.planned += Duration::from_secs(120);
+    let body = serde_json::json!({ "cuts": [cut] }).to_string();
+    let (status, reply) = http_post_with(addr, "/api/v1/recovery/preview", &body, LEAD).await;
+    assert_eq!(status, 200, "{reply}");
+    let goals: Vec<hardout_core::Goal> = serde_json::from_str(&reply).unwrap();
+    assert_eq!(goals[0].over_ms, 120_000);
+    cut.planned = Duration::from_secs(1);
+    let body = serde_json::json!({ "cuts": [cut] }).to_string();
+    let (status, _) = http_post_with(addr, "/api/v1/recovery/preview", &body, LEAD).await;
+    assert_eq!(status, 409);
+
+    // Asking reaches the engine as a request, never as a change.
+    let mut cmd_rx = cmd_rx;
+    let engine = tokio::spawn(async move {
+        let req = cmd_rx.recv().await.unwrap();
+        let _ = req
+            .reply
+            .unwrap()
+            .send(CommandAck::Applied { id: req.id, seq: 1 });
+        (req.command, cmd_rx)
+    });
+    let cuts = view.options[0].cuts.clone();
+    let ask = serde_json::json!({ "stamp": view.stamp, "cuts": cuts, "by": "Dana" }).to_string();
+    let (status, reply) = http_post_with(addr, "/api/v1/recovery/request", &ask, LEAD).await;
+    assert_eq!(status, 200, "{reply}");
+    let (command, mut cmd_rx) = engine.await.unwrap();
+    let want = Command::RequestRecovery {
+        stamp: view.stamp,
+        cuts,
+        by: "Dana".into(),
+    };
+    assert_eq!(format!("{command:?}"), format!("{want:?}"));
+
+    // Refused by the engine: the page is told why.
+    tokio::spawn(async move {
+        let req = cmd_rx.recv().await.unwrap();
+        let _ = req.reply.unwrap().send(CommandAck::Rejected {
+            id: req.id,
+            reason: "the show has moved on".into(),
+            seq: 2,
+        });
+    });
+    let (status, reply) = http_post_with(addr, "/api/v1/recovery/request", &ask, LEAD).await;
+    assert_eq!(status, 409);
+    assert!(reply.contains("moved on"), "{reply}");
+}
+
+#[tokio::test]
+async fn asking_needs_the_lead_pin_and_the_right_page() {
+    let (handle, mut cmd_rx) = spawn_lead_server().await;
+    let addr = handle.http_addr;
+    let view = options(addr).await;
+    let ask = serde_json::json!({ "stamp": view.stamp, "cuts": view.options[0].cuts }).to_string();
+    for path in ["/api/v1/recovery/request", "/api/v1/recovery/preview"] {
+        let crew = "X-HardOut-Pin: 5678\r\n";
+        assert_eq!(http_post_with(addr, path, &ask, crew).await.0, 401);
+        assert_eq!(http_post(addr, path, &ask).await.0, 401);
+        let elsewhere = format!("{LEAD}Origin: http://evil.example\r\n");
+        assert_eq!(http_post_with(addr, path, &ask, &elsewhere).await.0, 403);
+        assert_eq!(http_post_with(addr, path, "{}", LEAD).await.0, 400);
+    }
+    // The control PIN may ask too, but not through the command endpoint.
+    let control = "X-HardOut-Pin: 1234\r\n";
+    for kind in ["request_recovery", "apply_recovery", "undo_recovery"] {
+        let cmd = ask.replacen('{', &format!(r#"{{"type":"{kind}","#), 1);
+        let (status, _) = http_post_with(addr, "/api/v1/command", &cmd, control).await;
+        assert_eq!(status, 400, "{kind}");
+    }
+    assert!(cmd_rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn guessing_pins_is_cut_off_on_every_route() {
+    use futures_util::SinkExt;
+    let (handle, _cmd_rx) = spawn_lead_server().await;
+    let addr = handle.http_addr;
+    // Spread over the routes: they share one count.
+    for n in 0..5 {
+        let (status, _) = http_get(addr, "/api/v1/crew", Some(&format!("90{n}"))).await;
+        assert_eq!(status, 401);
+        let mut ws = common::ws_connect(&handle, "/ws/v1/output").await;
+        common::next_json(&mut ws).await;
+        let auth = format!(r#"{{"type":"authenticate","pin":"80{n}"}}"#);
+        ws.send(auth.into()).await.unwrap();
+        assert_eq!(
+            common::next_json(&mut ws).await.unwrap()["type"],
+            "auth_failed"
+        );
+    }
+    for path in ["/api/v1/state", "/api/v1/recovery", "/api/v1/output"] {
+        let (status, _) = http_get(addr, path, Some("1234")).await;
+        assert_eq!(status, 429, "{path}");
+    }
+    let url = format!("ws://{addr}/ws/v1");
+    assert!(
+        tokio_tungstenite::connect_async(url).await.is_err(),
+        "a socket would be one more place to guess"
+    );
+}
+
+#[tokio::test]
+async fn pins_that_would_open_too_much_are_refused() {
+    let set = |pin: &str| (!pin.is_empty()).then(|| pin.to_string());
+    for (control, lead, crew, fine) in [
+        ("", "", "", true),
+        ("1", "2", "3", true),
+        ("1", "2", "", true),
+        ("", "2", "", false),
+        ("1", "1", "", false),
+        ("1", "2", "2", false),
+    ] {
+        let mut cfg = ServerCfg::new("127.0.0.1:0".parse().unwrap(), None, set(control));
+        cfg.lead_pin = set(lead);
+        cfg.crew_pin = set(crew);
+        assert_eq!(cfg.check_pins().is_ok(), fine, "{control}/{lead}/{crew}");
+    }
 }

@@ -1,7 +1,7 @@
 // Wording for getting back on time. The numbers all come from Rust.
 
 import { fmtDuration, fmtTimeOfDay } from "./format";
-import type { Cut, Goal, RecoveryItem } from "./types";
+import type { Cut, Goal, RecoveryItem, RecoveryRequest } from "./types";
 
 /** To the nearest minute: less than half a minute over is on time. */
 export function goalText(goal: Goal): string {
@@ -17,6 +17,10 @@ export function goalName(goal: Goal): string {
   const name = goal.anchor === null ? "End of show" : goal.title;
   return goal.at_ms === null ? name : `${name} ${fmtTimeOfDay(Math.floor(goal.at_ms / 60000))}`;
 }
+
+/** Only the role is certain; the name is what they typed. */
+export const askerName = (request: RecoveryRequest) =>
+  request.by ? `Show lead ${request.by}` : "The show lead";
 
 export function changeText(items: RecoveryItem[], cut: Cut): string {
   const item = items.find((i) => i.id === cut.id);

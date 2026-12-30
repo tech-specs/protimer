@@ -73,6 +73,7 @@
     ],
     "status": "waiting"
   },
+  "lead_applies": false,
   "can_undo": false,
   "can_restore": false
 }

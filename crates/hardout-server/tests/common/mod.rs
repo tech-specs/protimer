@@ -2,12 +2,12 @@
 #![allow(dead_code)]
 
 use futures_util::StreamExt;
-use hardout_core::{Layout, Theme};
+use hardout_core::{Command, Engine, Layout, Project, Segment, Theme, TimeOfDay};
 use hardout_server::output::{File, Looks, OutputSource};
-use hardout_server::ServerHandle;
+use hardout_server::{RecoveryFeed, ServerHandle};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -49,6 +49,31 @@ pub async fn next_json(ws: &mut WsStream) -> Option<serde_json::Value> {
             Ok(Some(Ok(_))) => continue,
             Ok(Some(Err(_))) | Err(_) => return None,
         }
+    }
+}
+
+/// A show that is ten minutes too long for its fixed lunch.
+pub fn fake_recovery() -> RecoveryFeed {
+    let mut project = Project::default();
+    project.rundown.segments = vec![
+        Segment::new("Keynote", Duration::from_secs(1800)).at(TimeOfDay::from_minutes(540)),
+        Segment::new("Panel", Duration::from_secs(2400)),
+        Segment::new("Lunch", Duration::from_secs(3600))
+            .at(TimeOfDay::from_minutes(600))
+            .anchored(),
+    ];
+    let mut engine = Engine::new(project);
+    let now = Instant::now();
+    engine.apply(Command::StartTimer, now);
+    let tod_ms = Some(540 * 60_000);
+    let view = engine.recovery(now, tod_ms);
+    RecoveryFeed {
+        latest: tokio::sync::watch::channel(Some(view)).0,
+        preview: Arc::new(move |cuts| {
+            engine
+                .recovery_outcome(cuts, now, tod_ms)
+                .map_err(Into::into)
+        }),
     }
 }
 

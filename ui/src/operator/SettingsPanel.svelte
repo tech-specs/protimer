@@ -74,6 +74,21 @@
   </div>
 
   <div class="row">
+    <label
+      class="row"
+      title="Off: a show lead's way to get back on time waits for your OK"
+    >
+      <input
+        type="checkbox"
+        checked={config.settings.lead_applies}
+        onchange={(e) =>
+          dispatch({ type: "set_lead_applies", on: e.currentTarget.checked })}
+      />
+      Show lead can cut time without asking
+    </label>
+  </div>
+
+  <div class="row">
     <span class="muted">Schedule</span>
     <select
       value={config.settings.schedule_policy}

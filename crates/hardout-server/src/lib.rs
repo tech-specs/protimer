@@ -12,24 +12,28 @@
 //! HTTP/WS await an authoritative applied/rejected ack (with snapshot seq)
 //! from the engine; transport acceptance alone is never treated as success.
 
+mod access;
 pub mod ack;
 pub mod osc;
 pub mod output;
+pub mod recovery;
 pub mod remote;
 mod remote_ui;
 
 pub use ack::{CommandAck, RemoteCmdTx, RemoteRequest, ACK_TIMEOUT};
 pub use output::OutputSource;
+pub use recovery::RecoveryFeed;
 pub use remote::{RemoteCommandV1, RemoteError};
 
+use access::{Access, Refusal, Role};
 use ack::make_request;
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use hardout_core::{CommandSource, CrewView, StateSnapshot};
+use hardout_core::{Command, CommandSource, CrewView, StateSnapshot};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -45,7 +49,10 @@ pub struct ServerCfg {
     /// Optional 4-digit PIN for HTTP/WS (OSC stays open per venue convention;
     /// it has its own on/off switch via `osc_addr`).
     pub pin: Option<String>,
-    /// Optional second PIN that opens only the view-only pages (crew page and
+    /// Optional PIN for a show lead: the view-only pages, and asking for a way
+    /// to get back on time. No control.
+    pub lead_pin: Option<String>,
+    /// Optional PIN that opens only the view-only pages (crew page and
     /// browser output), so people can follow without being able to run the show.
     pub crew_pin: Option<String>,
     /// How long an unauthenticated WS may sit before being closed.
@@ -58,23 +65,26 @@ impl ServerCfg {
             http_addr,
             osc_addr,
             pin,
+            lead_pin: None,
             crew_pin: None,
             auth_timeout: Duration::from_secs(10),
         }
     }
 
-    /// A crew PIN only means "view only" when the control PIN exists and
-    /// differs from it; anything else would hand out control by surprise.
+    /// A lead or crew PIN only means "no control" when the control PIN exists
+    /// and differs from it; anything else would hand out control by surprise.
     pub fn check_pins(&self) -> Result<(), &'static str> {
-        match (&self.pin, &self.crew_pin) {
-            (None, Some(_)) => {
-                Err("A crew PIN needs a control PIN too, or anyone can open the remote")
-            }
-            (Some(pin), Some(crew)) if pin == crew => {
-                Err("The crew PIN must be different from the control PIN")
-            }
-            _ => Ok(()),
+        let others = [&self.lead_pin, &self.crew_pin];
+        if self.pin.is_none() && others.iter().any(|pin| pin.is_some()) {
+            return Err(
+                "A lead or crew PIN needs a control PIN too, or anyone can open the remote",
+            );
         }
+        let same = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
+        if others.iter().any(|pin| same(&self.pin, pin)) || same(&self.lead_pin, &self.crew_pin) {
+            return Err("The control, lead and crew PINs must all be different");
+        }
+        Ok(())
     }
 }
 
@@ -84,9 +94,9 @@ struct ServerState {
     /// Latest-value snapshot fan-out (`None` until the first emit).
     snap_tx: watch::Sender<Option<StateSnapshot>>,
     crew_tx: watch::Sender<Option<CrewView>>,
+    recovery: RecoveryFeed,
     output: Arc<dyn OutputSource>,
-    pin: Option<String>,
-    crew_pin: Option<String>,
+    access: Arc<Access>,
     auth_timeout: Duration,
     /// Turns true when the server is stopped.
     stopped: watch::Receiver<bool>,
@@ -101,21 +111,31 @@ impl ServerState {
         }
     }
 
-    /// Opens everything, control included. No PIN set means open to all.
-    fn is_control_pin(&self, sent: Option<&str>) -> bool {
-        self.pin.is_none() || sent == self.pin.as_deref()
+    /// May the sender of this request do what `needed` stands for?
+    fn admit(&self, from: SocketAddr, headers: &HeaderMap, needed: Role) -> Result<(), Refusal> {
+        let sent = headers.get("x-hardout-pin").and_then(|v| v.to_str().ok());
+        self.access.admit(from.ip(), sent, needed)
     }
 
-    /// Opens the view-only pages. The crew PIN is accepted here and nowhere
-    /// else.
-    fn is_viewer_pin(&self, sent: Option<&str>) -> bool {
-        self.is_control_pin(sent) || (sent.is_some() && sent == self.crew_pin.as_deref())
+    /// As [`Self::admit`], for a socket that may still send its PIN once it is
+    /// open: false means it has to.
+    fn admit_socket(
+        &self,
+        from: SocketAddr,
+        headers: &HeaderMap,
+        needed: Role,
+    ) -> Result<bool, Refusal> {
+        match self.admit(from, headers, needed) {
+            Err(Refusal::WrongPin) => Ok(false),
+            other => other.map(|()| true),
+        }
     }
 }
 
 pub struct ServerHandle {
     pub http_addr: SocketAddr,
     pub osc_addr: Option<SocketAddr>,
+    pub lead_pin_set: bool,
     pub crew_pin_set: bool,
     stop_tx: watch::Sender<bool>,
     osc_task: Option<JoinHandle<()>>,
@@ -145,19 +165,21 @@ pub async fn start(
     cmd_tx: mpsc::Sender<RemoteRequest>,
     snap_tx: watch::Sender<Option<StateSnapshot>>,
     crew_tx: watch::Sender<Option<CrewView>>,
+    recovery: RecoveryFeed,
     output: Arc<dyn OutputSource>,
 ) -> std::io::Result<ServerHandle> {
     cfg.check_pins()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let lead_pin_set = cfg.lead_pin.is_some();
     let crew_pin_set = cfg.crew_pin.is_some();
     let (stop_tx, stopped) = watch::channel(false);
     let state = ServerState {
         cmd_tx: cmd_tx.clone(),
         snap_tx,
         crew_tx,
+        recovery,
         output,
-        pin: cfg.pin.clone(),
-        crew_pin: cfg.crew_pin.clone(),
+        access: Arc::new(Access::new(cfg.pin, cfg.lead_pin, cfg.crew_pin)),
         auth_timeout: cfg.auth_timeout,
         stopped: stopped.clone(),
     };
@@ -169,6 +191,9 @@ pub async fn start(
         .route("/", get(serve_remote_ui))
         .route("/crew", get(serve_crew_ui))
         .route("/api/v1/crew", get(get_crew))
+        .route("/api/v1/recovery", get(recovery::view))
+        .route("/api/v1/recovery/preview", post(recovery::preview))
+        .route("/api/v1/recovery/request", post(recovery::request))
         .route("/output", get(output::page))
         .route("/assets/{name}", get(output::page_asset))
         .route("/api/v1/output", get(output::looks))
@@ -197,6 +222,8 @@ pub async fn start(
         let until_stopped = async move {
             let _ = stopped.wait_for(|stopped| *stopped).await;
         };
+        // With the caller's address, to notice PIN guessing.
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
         let _ = axum::serve(listener, app)
             .with_graceful_shutdown(until_stopped)
             .await;
@@ -205,22 +232,11 @@ pub async fn start(
     Ok(ServerHandle {
         http_addr,
         osc_addr,
+        lead_pin_set,
         crew_pin_set,
         stop_tx,
         osc_task,
     })
-}
-
-fn sent_pin(headers: &HeaderMap) -> Option<&str> {
-    headers.get("x-hardout-pin").and_then(|v| v.to_str().ok())
-}
-
-fn pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
-    state.is_control_pin(sent_pin(headers))
-}
-
-fn viewer_pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
-    state.is_viewer_pin(sent_pin(headers))
 }
 
 /// Browsers attach Origin to WebSocket upgrades and cross-site POSTs; the
@@ -251,9 +267,13 @@ async fn serve_crew_ui() -> impl IntoResponse {
     Html(remote_ui::CREW_HTML)
 }
 
-async fn get_crew(State(state): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
-    if !viewer_pin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+async fn get_crew(
+    State(state): State<ServerState>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(refusal) = state.admit(from, &headers, Role::Crew) {
+        return refusal.into_response();
     }
     let latest = state.crew_tx.borrow().clone();
     match latest {
@@ -262,9 +282,13 @@ async fn get_crew(State(state): State<ServerState>, headers: HeaderMap) -> impl 
     }
 }
 
-async fn get_state(State(state): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
-    if !pin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+async fn get_state(
+    State(state): State<ServerState>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(refusal) = state.admit(from, &headers, Role::Control) {
+        return refusal.into_response();
     }
     let latest = state.snap_tx.borrow().clone();
     match latest {
@@ -273,7 +297,7 @@ async fn get_state(State(state): State<ServerState>, headers: HeaderMap) -> impl
     }
 }
 
-fn ack_http_response(ack: CommandAck) -> axum::response::Response {
+fn ack_http_response(ack: CommandAck) -> Response {
     let status = match &ack {
         CommandAck::Applied { .. } => StatusCode::OK,
         CommandAck::Rejected { .. } => StatusCode::CONFLICT,
@@ -281,57 +305,73 @@ fn ack_http_response(ack: CommandAck) -> axum::response::Response {
     (status, axum::Json(ack)).into_response()
 }
 
+type Failure = (StatusCode, &'static str);
+
+const CROSS_ORIGIN: Failure = (StatusCode::FORBIDDEN, "cross-origin request rejected");
+
+/// Hand a command to the engine and wait for its answer. `Err` is the reply
+/// for when none came.
+async fn run(state: &ServerState, id: Option<String>, cmd: Command) -> Result<CommandAck, Failure> {
+    let (req, rx) = make_request(id, cmd, CommandSource::HttpApi, true);
+    let rx = rx.expect("want_reply=true");
+    if state.cmd_tx.send(req).await.is_err() {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "engine command channel closed",
+        ));
+    }
+    match tokio::time::timeout(ACK_TIMEOUT, rx).await {
+        Ok(Ok(ack)) => Ok(ack),
+        Ok(Err(_)) => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "engine dropped ack without reply",
+        )),
+        Err(_) => Err((StatusCode::GATEWAY_TIMEOUT, "engine ack timed out")),
+    }
+}
+
 async fn post_command(
     State(state): State<ServerState>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: String,
-) -> impl IntoResponse {
+) -> Response {
     if !origin_ok(&headers) {
-        return (StatusCode::FORBIDDEN, "cross-origin request rejected").into_response();
+        return CROSS_ORIGIN.into_response();
     }
-    if !pin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+    if let Err(refusal) = state.admit(from, &headers, Role::Control) {
+        return refusal.into_response();
     }
     let (id, cmd) = match remote::parse_remote_json_with_id(&body) {
         Ok(v) => v,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
-    let (req, rx) = make_request(id, cmd, CommandSource::HttpApi, true);
-    let rx = rx.expect("want_reply=true");
-    if state.cmd_tx.send(req).await.is_err() {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "engine command channel closed",
-        )
-            .into_response();
-    }
-    match tokio::time::timeout(ACK_TIMEOUT, rx).await {
-        Ok(Ok(ack)) => ack_http_response(ack),
-        Ok(Err(_)) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "engine dropped ack without reply",
-        )
-            .into_response(),
-        Err(_) => (StatusCode::GATEWAY_TIMEOUT, "engine ack timed out").into_response(),
+    match run(&state, id, cmd).await {
+        Ok(ack) => ack_http_response(ack),
+        Err(failed) => failed.into_response(),
     }
 }
 
 async fn ws_upgrade(
     State(state): State<ServerState>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
-) -> impl IntoResponse {
+) -> Response {
     if !origin_ok(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin WebSocket rejected").into_response();
     }
     // Programmatic clients may pre-authenticate via the PIN header;
     // browsers use the in-band handshake below.
-    let preauthed = pin_ok(&state, &headers);
+    let preauthed = match state.admit_socket(from, &headers, Role::Control) {
+        Ok(preauthed) => preauthed,
+        Err(refusal) => return refusal.into_response(),
+    };
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| {
             state
                 .clone()
-                .until_stopped(handle_ws(socket, state, preauthed))
+                .until_stopped(handle_ws(socket, state, from, preauthed))
         })
         .into_response()
 }
@@ -380,9 +420,14 @@ async fn authenticate(
     socket.send(control_msg("authenticated")).await.is_ok()
 }
 
-async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
+async fn handle_ws(mut socket: WebSocket, state: ServerState, from: SocketAddr, preauthed: bool) {
     let mut snap_rx = state.snap_tx.subscribe();
-    let accept = |pin: &str| state.is_control_pin(Some(pin));
+    let accept = |pin: &str| {
+        state
+            .access
+            .admit(from.ip(), Some(pin), Role::Control)
+            .is_ok()
+    };
     if !authenticate(&mut socket, state.auth_timeout, preauthed, accept).await {
         return;
     }

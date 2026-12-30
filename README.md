@@ -99,11 +99,17 @@ is a show tool, not an Electron app). See
   the whole rundown with start times that move as the show runs late, and a
   warning when a hard anchor no longer fits. An optional crew PIN opens it
   without giving away control
+- **Get back on time** — when the show runs late, ways to win the minutes back
+  before the next hard anchor or the end of the show: trim evenly, cut the
+  longest item, or drop one. Adjust, apply and undo in one step, in Show Mode
+  too. With an optional lead PIN, a show lead or producer picks one on the crew
+  page and the operator accepts or declines it
 - **Browser output** — any layout at `/output`, for an OBS browser source, a TV
   or a spare laptop, with an optional see-through background. View only, and
   the crew PIN opens it
 - **Headless/rack options** — `HARDOUT_LAN_PORT` / `HARDOUT_OSC_PORT` /
-  `HARDOUT_LAN_PIN` / `HARDOUT_LAN_CREW_PIN` auto-start the control server at launch;
+  `HARDOUT_LAN_PIN` / `HARDOUT_LAN_LEAD_PIN` / `HARDOUT_LAN_CREW_PIN` auto-start
+  the control server at launch;
   `HARDOUT_AUTO_OPEN=1` opens the default project's output at launch (the
   last project is not reloaded)
 

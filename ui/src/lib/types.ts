@@ -128,7 +128,7 @@ export interface RecoveryItem {
 export type OptionKind = "trim_evenly" | "fewest_changes" | "drop_one";
 
 export interface RecoveryRequest {
-  by: string;
+  by: string; // as typed by the show lead; may be empty
   items: RecoveryItem[];
   cuts: Cut[];
   status: "waiting" | "accepted" | "declined" | "lapsed";
@@ -141,6 +141,7 @@ export interface RecoveryView {
   items: RecoveryItem[];
   options: { kind: OptionKind; cuts: Cut[]; goals: Goal[] }[];
   request: RecoveryRequest | null;
+  lead_applies: boolean; // a show lead's choice needs no OK
   can_undo: boolean;
   can_restore: boolean;
 }

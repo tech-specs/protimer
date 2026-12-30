@@ -13,7 +13,7 @@
 <script lang="ts">
   import { dispatch, previewCuts } from "../lib/ipc";
   import { fmtDuration } from "../lib/format";
-  import { changeText, goalName, goalText, isMissed } from "../lib/recovery";
+  import { askerName, changeText, goalName, goalText, isMissed } from "../lib/recovery";
   import type { Cut, Goal, OptionKind, RecoveryItem, RecoveryView } from "../lib/types";
 
   let {
@@ -140,7 +140,7 @@
 
   {#if request}
     <div class="request" role="alert">
-      <strong>{request.by} (show lead) asks for this change</strong>
+      <strong>{askerName(request)} asks for this change</strong>
       {#each request.cuts as cut (cut.id)}
         <div>{changeText(request.items, cut)}</div>
       {/each}

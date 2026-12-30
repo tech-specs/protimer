@@ -40,12 +40,14 @@ async fn spawn_server(
             http_addr: "127.0.0.1:0".parse().unwrap(),
             osc_addr: None,
             pin,
+            lead_pin: None,
             crew_pin: None,
             auth_timeout: Duration::from_millis(300),
         },
         cmd_tx,
         snap_tx.clone(),
         watch::channel(None).0,
+        common::fake_recovery(),
         common::fake_output(),
     )
     .await

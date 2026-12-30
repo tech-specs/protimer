@@ -1,20 +1,22 @@
 //! The browser output: a stage layout at `/output`, for OBS browser sources,
 //! smart TVs and spare laptops.
 //!
-//! View only. It opens with the crew PIN or the control PIN, ignores anything
+//! View only. It opens with any of the PINs, ignores anything
 //! a viewer sends, and leaves out the operator's notes. Only published layouts
 //! are offered, exactly as on the app's own displays.
 //!
 //! The idea comes from ProTimer by Srdjan Kotarlic
 //! (<https://github.com/srdjankotarlic/protimer>); the code does not.
 
-use crate::{authenticate, origin_ok, viewer_pin_ok, ServerState, MAX_WS_MESSAGE_BYTES};
+use crate::access::Role;
+use crate::{authenticate, origin_ok, ServerState, MAX_WS_MESSAGE_BYTES};
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Path, State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, Path, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hardout_core::{Layout, Theme};
 use serde::Serialize;
+use std::net::SocketAddr;
 
 /// Everything but the page's own scripts and data is refused, so a layout
 /// from someone else's show file cannot make viewers call out.
@@ -78,9 +80,13 @@ pub(crate) async fn page_asset(
     file_response(file, PAGE_CSP)
 }
 
-pub(crate) async fn looks(State(state): State<ServerState>, headers: HeaderMap) -> Response {
-    if !viewer_pin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+pub(crate) async fn looks(
+    State(state): State<ServerState>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(refusal) = state.admit(from, &headers, Role::Crew) {
+        return refusal.into_response();
     }
     let no_store = [(header::CACHE_CONTROL, "no-store")];
     (no_store, axum::Json(state.output.looks())).into_response()
@@ -88,34 +94,39 @@ pub(crate) async fn looks(State(state): State<ServerState>, headers: HeaderMap) 
 
 pub(crate) async fn image(
     State(state): State<ServerState>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !viewer_pin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+    if let Err(refusal) = state.admit(from, &headers, Role::Crew) {
+        return refusal.into_response();
     }
     file_response(state.output.show_image(&id), IMAGE_CSP)
 }
 
 pub(crate) async fn ws_upgrade(
     State(state): State<ServerState>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
     if !origin_ok(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin WebSocket rejected").into_response();
     }
-    let preauthed = viewer_pin_ok(&state, &headers);
+    let preauthed = match state.admit_socket(from, &headers, Role::Crew) {
+        Ok(preauthed) => preauthed,
+        Err(refusal) => return refusal.into_response(),
+    };
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| {
             state
                 .clone()
-                .until_stopped(stream(socket, state, preauthed))
+                .until_stopped(stream(socket, state, from, preauthed))
         })
 }
 
-async fn stream(mut socket: WebSocket, state: ServerState, preauthed: bool) {
-    let accept = |pin: &str| state.is_viewer_pin(Some(pin));
+async fn stream(mut socket: WebSocket, state: ServerState, from: SocketAddr, preauthed: bool) {
+    let accept = |pin: &str| state.access.admit(from.ip(), Some(pin), Role::Crew).is_ok();
     if !authenticate(&mut socket, state.auth_timeout, preauthed, accept).await {
         return;
     }

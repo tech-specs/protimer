@@ -1,6 +1,7 @@
 # Design: Get back on time
 
-Status: **proposed, not built.** Nothing here is in the app yet.
+Status: **built.** For how to use it, see
+[REMOTE_CONTROL.md](../REMOTE_CONTROL.md#show-lead).
 
 When the show runs late, HardOut already says by how much. This feature works
 out how to win the time back, offers two to four ways to do it, and applies the
@@ -88,11 +89,14 @@ crew page they already have open, after entering the lead PIN.
   measure the plan by the original length and the estimate by the current one.
 - Engine commands: apply, undo, and restore the original lengths. Options carry
   a stamp that changes with the plan, which is how stale ones are spotted.
-- Server: `GET /api/v1/recovery` and `POST /api/v1/recovery/request`, for the
-  lead and control PINs only. Not reachable through `/api/v1/command`,
-  WebSocket or OSC. The role comes from the PIN, never from what the browser
-  claims. Ten wrong PINs a minute from one address are answered with "try again
-  later".
+- Server: `GET /api/v1/recovery`, `POST /api/v1/recovery/preview` and
+  `POST /api/v1/recovery/request`, for the lead and control PINs only. Not
+  reachable through `/api/v1/command`, WebSocket or OSC. The role comes from the
+  PIN, never from what the browser claims.
+- After ten different wrong PINs within a minute an address is refused, the
+  right PIN included, or the answer would tell a guesser which one it was. Only
+  different PINs count, so a tablet still set to last week's PIN does not lock
+  out everyone behind the same router.
 - `HARDOUT_LAN_LEAD_PIN` for unattended machines. It needs a control PIN, and
   all PINs must differ.
 
@@ -112,10 +116,7 @@ what they typed, so only the role is certain.
 The wrong-PIN limit comes from the smaller version. The recommended one costs a
 little more and avoids two ways of quietly getting a live show wrong.
 
-Built in two steps, each useful alone: the operator's panel first, then the
-lead's page.
-
-## Choices to confirm
+## Choices made
 
 1. The lead's pick needs the operator's OK unless the setting says otherwise.
 2. Nothing is cut below 5 minutes automatically.

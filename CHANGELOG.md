@@ -18,6 +18,12 @@ Notable changes to HardOut. Versions follow [Semantic Versioning](https://semver
   everything a little, cut the longest item, or drop one. Adjust the numbers,
   see the result, apply it in one step, undo it in one step. Items marked
   *Protected* are never touched. Works in Show Mode.
+- A show lead or producer can pick the way back on time on their own phone: open
+  the crew page, press **Show lead** and enter the new lead PIN. The operator
+  accepts or declines, unless you let the lead's changes apply at once. The lead
+  PIN gives no other control.
+- Ten different wrong PINs from one address within a minute lock that address
+  out until the minute is over.
 - Paste a rundown straight from Excel or Google Sheets.
 - CSV files and pasted rows open in a preview first, where you add them to the
   rundown or replace it. A duration or start time that could not be read is

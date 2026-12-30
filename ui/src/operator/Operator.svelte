@@ -21,7 +21,7 @@
     type PreflightReport,
   } from "../lib/ipc";
   import { fmtClock, fmtTimer } from "../lib/format";
-  import { goalName, goalText } from "../lib/recovery";
+  import { askerName, goalName, goalText } from "../lib/recovery";
   import type { ConfigView, RecoveryView, RundownImport, StateSnapshot } from "../lib/types";
   import { ringBell } from "./bell";
   import { resolveKey } from "./keymap";
@@ -300,15 +300,6 @@
               : "Autosave delayed"}
           </span>
         {/if}
-        {#if backOnTime?.request?.status === "waiting"}
-          <button class="time-chip asking" onclick={showBackOnTime}>
-            {backOnTime.request.by} asks to change the running order
-          </button>
-        {:else if backOnTime?.goals.length}
-          <button class="time-chip" onclick={showBackOnTime}>
-            {goalName(backOnTime.goals[0])}: {goalText(backOnTime.goals[0])}
-          </button>
-        {/if}
         <div class="clock mono">{fmtClock(snapshot.clock_ms)}</div>
       </div>
     </header>
@@ -321,7 +312,19 @@
     {/if}
 
     <main>
-      <RundownPanel {snapshot} bind:selectedIndex bind:selectedId />
+      <RundownPanel {snapshot} bind:selectedIndex bind:selectedId>
+        {#snippet notice()}
+          {#if backOnTime?.request?.status === "waiting"}
+            <button class="time-chip asking" onclick={showBackOnTime}>
+              {askerName(backOnTime.request)} asks for a change
+            </button>
+          {:else if backOnTime?.goals.length}
+            <button class="time-chip" onclick={showBackOnTime}>
+              {goalName(backOnTime.goals[0])}: {goalText(backOnTime.goals[0])}
+            </button>
+          {/if}
+        {/snippet}
+      </RundownPanel>
       <div class="center">
         <TransportPanel {snapshot} />
         <MessagePanel {snapshot} settings={config.settings} bind:messageInput />
@@ -547,6 +550,11 @@
     border-radius: 6px;
   }
   .time-chip {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2px 10px;
+    font-size: 12px;
     border-color: var(--amber);
     color: var(--amber);
   }

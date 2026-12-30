@@ -6,7 +6,7 @@ use crate::state::{wall_ms, AppState};
 use crate::windows::MonitorInfo;
 use hardout_core::{
     Command, CommandSource, Cut, Goal, Layout, ProjectMeta, RecoveryView, Rundown, Settings,
-    ShowMode, StateSnapshot, Theme,
+    StateSnapshot, Theme,
 };
 use hardout_persist::{ProjectBundle, RundownImport};
 use serde::Serialize;
@@ -93,11 +93,7 @@ pub fn get_time_recovery(state: State<AppState>) -> Option<RecoveryView> {
 /// How things would stand after these cuts. Changes nothing.
 #[tauri::command]
 pub fn preview_cuts(state: State<AppState>, cuts: Vec<Cut>) -> CmdResult<Vec<Goal>> {
-    let engine = crate::state::relock(&state.engine);
-    let armed = engine.show_mode() == ShowMode::Show;
-    engine
-        .recovery_outcome(&cuts, Instant::now(), Some(state.local_tod_ms(armed)))
-        .map_err(Into::into)
+    crate::runtime::preview_cuts(&state, &cuts)
 }
 
 #[tauri::command]
