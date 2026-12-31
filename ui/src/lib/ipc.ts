@@ -114,6 +114,6 @@ export function assetUrl(assetId: string): string {
   // Windows resolves custom schemes as http(s)://<scheme>.localhost/
   const isWindows = navigator.userAgent.includes("Windows");
   return isWindows
-    ? `http://ptasset.localhost/${encodeURIComponent(assetId)}`
-    : `ptasset://localhost/${encodeURIComponent(assetId)}`;
+    ? `http://showasset.localhost/${encodeURIComponent(assetId)}`
+    : `showasset://localhost/${encodeURIComponent(assetId)}`;
 }

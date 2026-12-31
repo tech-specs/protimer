@@ -2,6 +2,7 @@
   import { dispatch, getRunLedger } from "../lib/ipc";
   import {
     fmtDuration,
+    fmtShowDayTime,
     fmtTimeOfDay,
     parseDuration,
     parseTimeOfDay,
@@ -96,7 +97,7 @@
     editDuration = seg ? fmtDuration(editing.planned) : "10:00";
     editNotes = editing.notes;
     editStart =
-      editing.scheduled_start != null ? fmtTimeOfDay(editing.scheduled_start) : "";
+      editing.scheduled_start != null ? fmtShowDayTime(editing.scheduled_start) : "";
     editAnchor = editing.anchor;
   }
 

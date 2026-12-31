@@ -60,7 +60,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Rust build (app)
-        run: cargo build -p protimer-app
+        run: cargo build -p hardout-app
 
   smoke-test:
     runs-on: ubuntu-latest
@@ -100,14 +100,14 @@ jobs:
         run: cargo install tauri-cli --version "^2" --locked
 
       - name: Build deb bundle
-        working-directory: crates/protimer-app
+        working-directory: crates/hardout-app
         run: cargo tauri build --bundles deb
 
       - name: Install deb package
         run: sudo apt-get install -y ./target/release/bundle/deb/*.deb
 
       - name: Verify installed binary exists
-        run: test -x /usr/bin/protimer-app
+        run: test -x /usr/bin/hardout-app
 
       - name: Run smoke test under Xvfb
         run: |
@@ -125,7 +125,7 @@ jobs:
           DISPLAY=:99 openbox &
           OPENBOX_PID=$!
           sleep 1
-          DISPLAY=:99 WEBKIT_DISABLE_COMPOSITING_MODE=1 /usr/bin/protimer-app \
+          DISPLAY=:99 WEBKIT_DISABLE_COMPOSITING_MODE=1 /usr/bin/hardout-app \
             > /tmp/smoke/app.log 2>&1 &
           APP_PID=$!
 

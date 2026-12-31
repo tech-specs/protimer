@@ -236,7 +236,7 @@
     config = await getConfig();
     const published = config.layouts.find((l) => l.id === layout!.id);
     if (published) {
-      layout = structuredClone(published);
+      layout = structuredClone($state.snapshot(published) as Layout);
       saved = true;
       statusMsg = "Draft discarded — reverted to published";
     } else {

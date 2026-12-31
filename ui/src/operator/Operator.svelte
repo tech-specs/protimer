@@ -43,6 +43,8 @@
   let lastProjectPath: string | null = $state(null);
   let autosaveHealth: AutosaveHealth | null = $state(null);
   let messageInput: HTMLInputElement | null = $state(null);
+  // Last operation the backend refused (save, open, import, open output…).
+  let failure: string | null = $state(null);
   let lastRevs = "";
 
   async function refetchConfig() {
@@ -74,9 +76,16 @@
       }),
     ];
     window.addEventListener("keydown", onKey);
+    // Every panel awaits backend calls that can reject. One handler here means
+    // none of them can fail without the operator being told.
+    const onRejection = (e: PromiseRejectionEvent) => {
+      failure = e.reason instanceof Error ? e.reason.message : String(e.reason);
+    };
+    window.addEventListener("unhandledrejection", onRejection);
     return () => {
       unsubs.forEach((p) => p.then((un) => un()));
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("unhandledrejection", onRejection);
     };
   });
 
@@ -135,32 +144,40 @@
     const path =
       lastProjectPath ??
       (await save({
-        defaultPath: "show.ptshow",
-        filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+        defaultPath: "show.hardout",
+        filters: [{ name: "HardOut Show", extensions: ["hardout"] }],
       }));
     if (!path) return;
-    lastProjectPath = path;
+    await saveTo(path);
+  }
+
+  // Save targets a path only once it has worked there. After a failed open or
+  // save, Ctrl+S must not overwrite a file that never became this show.
+  async function saveTo(path: string) {
     await saveProject(path);
+    lastProjectPath = path;
+    failure = null;
   }
 
   async function doSaveAs() {
     const path = await save({
-      defaultPath: lastProjectPath ?? "show.ptshow",
-      filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+      defaultPath: lastProjectPath ?? "show.hardout",
+      filters: [{ name: "HardOut Show", extensions: ["hardout"] }],
     });
     if (!path) return;
-    lastProjectPath = path;
-    await saveProject(path);
+    await saveTo(path);
   }
 
   async function doOpen() {
     const path = await open({
       multiple: false,
-      filters: [{ name: "ProTimer Show", extensions: ["ptshow"] }],
+      // .ptshow: the same format, saved by test builds from before the rename.
+      filters: [{ name: "HardOut Show", extensions: ["hardout", "ptshow"] }],
     });
     if (typeof path !== "string") return;
-    lastProjectPath = path;
     await loadProject(path);
+    lastProjectPath = path;
+    failure = null;
     await refetchConfig();
   }
 
@@ -204,7 +221,7 @@
     <header>
       <div class="brand">
         <span class="logo-dot"></span>
-        <strong>ProTimer</strong>
+        <strong>HardOut</strong>
         <span class="muted show-name">{config.meta.name || "Untitled Show"}</span>
       </div>
       <div class="row">
@@ -239,6 +256,13 @@
       </div>
     </header>
 
+    {#if failure}
+      <div class="failure" role="alert">
+        <span>{failure}</span>
+        <button onclick={() => (failure = null)}>Dismiss</button>
+      </div>
+    {/if}
+
     <main>
       <RundownPanel {snapshot} bind:selectedIndex bind:selectedId />
       <div class="center">
@@ -267,13 +291,13 @@
         <h3>Recover interrupted show?</h3>
         {#if recovery.has_runtime}
           <p class="muted">
-            ProTimer did not shut down cleanly. A show was in progress
+            An earlier session did not end cleanly. A show was in progress
             (autosaved at {fmtClock(recovery.wall_ms)},
             {fmtTimer(recovery.downtime_ms)} ago).
           </p>
         {:else}
           <p class="muted">
-            ProTimer did not shut down cleanly. The show project can be
+            An earlier session did not end cleanly. The show project can be
             restored, but no consistent timer checkpoint was found — clocks
             and cue position will start fresh.
           </p>
@@ -394,6 +418,16 @@
   }
   .pf-note {
     font-size: 12px;
+  }
+  .failure {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+    background: var(--red);
+    color: #fff;
+    font-weight: 600;
   }
   .shell {
     display: flex;

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">HardOut</title>
+  <desc id="desc">HardOut mark: a rising crossbar meets a taller vertical end bar.</desc>
+  <rect width="128" height="128" rx="28" fill="#38BDF8"/>
+  <g transform="translate(8 8) scale(1.75)">
+    <path fill="#0D1117" d="M4 20C4 15.6 7.6 12 12 12H20V28L44 20V4H60V60H44V36L20 44V52C20 56.4 16.4 60 12 60H4Z"/>
+  </g>
+</svg>

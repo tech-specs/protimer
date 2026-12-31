@@ -1,6 +1,6 @@
-# Contributing to ProTimer
+# Contributing to HardOut
 
-Thanks for taking an interest in ProTimer. This document covers everything
+Thanks for taking an interest in HardOut. This document covers everything
 you need to build, run, and test the project locally.
 
 ## Prerequisites
@@ -30,9 +30,13 @@ npm install
 npm run build
 cd ..
 
-# 2. Run the app
-cargo run -p protimer-app
+# 2. Run the app with the UI you just built
+cargo run -p hardout-app --features tauri/custom-protocol
 ```
+
+For hot reload, run `cargo tauri dev` instead (requires
+`cargo install tauri-cli --locked`). Without either, a debug build shows
+"Connection refused" because it looks for the Vite dev server.
 
 ## Running the checks CI runs
 
@@ -56,13 +60,13 @@ npx svelte-check --tsconfig ./tsconfig.json
 
 ## Wire-fixture / golden-file rule
 
-The integration tests in `protimer-core` use serialised wire fixtures as
+The integration tests in `hardout-core` use serialised wire fixtures as
 golden files. If you change a public type that affects the wire format, you
 **must** regenerate the goldens and update the TypeScript type definitions
 to match:
 
 ```sh
-UPDATE_GOLDENS=1 cargo test -p protimer-core
+UPDATE_GOLDENS=1 cargo test -p hardout-core
 ```
 
 Then edit `ui/src/lib/types.ts` by hand to match any type changes.
@@ -72,11 +76,11 @@ PR.
 
 ## Architectural rules
 
-These constraints exist to keep ProTimer reliable in live-show conditions —
+These constraints exist to keep HardOut reliable in live-show conditions —
 please respect them:
 
-- **`protimer-core` stays deterministic.** No filesystem access, network I/O,
-  async runtimes, or Tauri dependencies are allowed inside `protimer-core`.
+- **`hardout-core` stays deterministic.** No filesystem access, network I/O,
+  async runtimes, or Tauri dependencies are allowed inside `hardout-core`.
   Keep the timing engine pure and portable.
 - **Rust is authoritative for timing, state, and validation.** The frontend
   may mirror validation rules for a better UX, but every constraint must be
@@ -84,7 +88,7 @@ please respect them:
 
 ## Releases
 
-See [docs/RELEASING.md](docs/RELEASING.md) for the release process.
+If your change affects users, add a line to [CHANGELOG.md](CHANGELOG.md). See [docs/RELEASING.md](docs/RELEASING.md) for the release process.
 
 ## Code of conduct
 

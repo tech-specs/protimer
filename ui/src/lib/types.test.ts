@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Command, Layout, Project, StateSnapshot, Theme } from "./types";
-import { fmtTimeOfDay, parseTimeOfDay } from "./format";
+import { fmtShowDayTime, fmtTimeOfDay, parseTimeOfDay } from "./format";
 
-const FIXTURES = join(__dirname, "../../../crates/protimer-core/tests/fixtures/wire");
+const FIXTURES = join(__dirname, "../../../crates/hardout-core/tests/fixtures/wire");
 
 function load<T>(name: string): T {
   return JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), "utf8")) as T;
@@ -100,6 +100,13 @@ describe("time-of-day helpers", () => {
     expect(fmtTimeOfDay(555)).toBe("09:15");
     expect(fmtTimeOfDay(0)).toBe("00:00");
     expect(fmtTimeOfDay(1590)).toBe("02:30"); // 26:30 -> next day
+  });
+
+  it("keeps a past-midnight start intact through an edit field", () => {
+    expect(fmtShowDayTime(1590)).toBe("26:30");
+    for (const minutes of [0, 555, 1439, 1440, 1590, 2879]) {
+      expect(parseTimeOfDay(fmtShowDayTime(minutes))).toBe(minutes);
+    }
   });
 
   it("round-trips", () => {
