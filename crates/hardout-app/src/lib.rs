@@ -102,6 +102,7 @@ pub fn run() {
             lan::lan_status,
             lan::start_lan_server,
             lan::stop_lan_server,
+            lan::set_lan_autostart_approved,
         ])
         .setup(|app| {
             runtime::spawn_tick_task(app.handle().clone());

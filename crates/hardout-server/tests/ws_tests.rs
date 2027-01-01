@@ -5,7 +5,7 @@
 
 use futures_util::{SinkExt, StreamExt};
 use hardout_core::{Command, CommandSource, Engine, Project, Segment};
-use hardout_server::{start, CommandAck, RemoteRequest, ServerCfg, ServerHandle};
+use hardout_server::{start, AuthPolicy, CommandAck, RemoteRequest, ServerCfg, ServerHandle};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -39,7 +39,9 @@ async fn spawn_server(
         ServerCfg {
             http_addr: "127.0.0.1:0".parse().unwrap(),
             osc_addr: None,
-            pin,
+            pin: pin.clone(),
+            allow_open: pin.is_none(),
+            auth: AuthPolicy::default(),
             auth_timeout: Duration::from_millis(300),
         },
         cmd_tx,
@@ -95,13 +97,13 @@ async fn no_pin_authenticates_immediately_and_streams() {
 
 #[tokio::test]
 async fn pin_flow_good_pin_and_command_ack() {
-    let (handle, cmd_rx, snap_tx) = spawn_server(Some("1234".into())).await;
+    let (handle, cmd_rx, snap_tx) = spawn_server(Some("123456".into())).await;
     spawn_ack_engine(cmd_rx);
     let mut ws = ws_connect(&handle).await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
 
     ws.send(Message::Text(
-        r#"{"type":"authenticate","pin":"1234"}"#.into(),
+        r#"{"type":"authenticate","pin":"123456"}"#.into(),
     ))
     .await
     .unwrap();
@@ -123,7 +125,7 @@ async fn pin_flow_good_pin_and_command_ack() {
 
 #[tokio::test]
 async fn bad_pin_gets_auth_failed_and_close() {
-    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("123456".into())).await;
     let mut ws = ws_connect(&handle).await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
     ws.send(Message::Text(
@@ -140,7 +142,7 @@ async fn bad_pin_gets_auth_failed_and_close() {
 
 #[tokio::test]
 async fn no_state_leaks_and_no_commands_before_auth() {
-    let (handle, mut cmd_rx, snap_tx) = spawn_server(Some("1234".into())).await;
+    let (handle, mut cmd_rx, snap_tx) = spawn_server(Some("123456".into())).await;
     // A snapshot exists before the client connects.
     snap_tx.send_replace(Some(sample_snapshot()));
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -173,7 +175,7 @@ async fn no_state_leaks_and_no_commands_before_auth() {
 
 #[tokio::test]
 async fn silent_client_times_out() {
-    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("123456".into())).await;
     let mut ws = ws_connect(&handle).await;
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
     // Say nothing; auth_timeout (300ms in tests) closes us out.
@@ -184,7 +186,7 @@ async fn silent_client_times_out() {
 
 #[tokio::test]
 async fn header_preauth_still_works_for_programmatic_clients() {
-    let (handle, cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    let (handle, cmd_rx, _snap_tx) = spawn_server(Some("123456".into())).await;
     spawn_ack_engine(cmd_rx);
     let url = format!("ws://{}/ws/v1", handle.http_addr);
     let mut request =
@@ -194,7 +196,7 @@ async fn header_preauth_still_works_for_programmatic_clients() {
         .unwrap();
     request
         .headers_mut()
-        .insert("x-hardout-pin", "1234".parse().unwrap());
+        .insert("x-hardout-pin", "123456".parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
     assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
     ws.send(Message::Text(r#"{"type":"flash_displays"}"#.into()))
@@ -207,7 +209,7 @@ async fn header_preauth_still_works_for_programmatic_clients() {
 
 #[tokio::test]
 async fn reconnect_after_failure_can_succeed() {
-    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("1234".into())).await;
+    let (handle, _cmd_rx, _snap_tx) = spawn_server(Some("123456".into())).await;
     // First attempt fails.
     let mut ws = ws_connect(&handle).await;
     next_json(&mut ws).await;
@@ -219,11 +221,121 @@ async fn reconnect_after_failure_can_succeed() {
     let mut ws2 = ws_connect(&handle).await;
     assert_eq!(next_json(&mut ws2).await.unwrap()["type"], "auth_required");
     ws2.send(Message::Text(
-        r#"{"type":"authenticate","pin":"1234"}"#.into(),
+        r#"{"type":"authenticate","pin":"123456"}"#.into(),
     ))
     .await
     .unwrap();
     assert_eq!(next_json(&mut ws2).await.unwrap()["type"], "authenticated");
+}
+
+#[tokio::test]
+async fn failed_ws_pin_attempts_lock_out_the_ip() {
+    let (cmd_tx, _cmd_rx) = mpsc::channel(64);
+    let (snap_tx, _) = watch::channel(None);
+    let handle = start(
+        ServerCfg {
+            http_addr: "127.0.0.1:0".parse().unwrap(),
+            osc_addr: None,
+            pin: Some("123456".into()),
+            allow_open: false,
+            auth: AuthPolicy {
+                max_failures: 2,
+                base_backoff: Duration::from_millis(250),
+                max_backoff: Duration::from_secs(2),
+            },
+            auth_timeout: Duration::from_millis(300),
+        },
+        cmd_tx,
+        snap_tx,
+    )
+    .await
+    .unwrap();
+
+    for bad in ["000000", "111111"] {
+        let mut ws = ws_connect(&handle).await;
+        assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
+        ws.send(Message::Text(
+            format!(r#"{{"type":"authenticate","pin":"{bad}"}}"#).into(),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_failed");
+        while next_json(&mut ws).await.is_some() {}
+    }
+
+    let url = format!("ws://{}/ws/v1", handle.http_addr);
+    let err = tokio_tungstenite::connect_async(&url)
+        .await
+        .expect_err("lockout must refuse the upgrade");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("429") || msg.to_ascii_lowercase().contains("too many"),
+        "unexpected connect error: {msg}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut ws = ws_connect(&handle).await;
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "auth_required");
+    ws.send(Message::Text(
+        r#"{"type":"authenticate","pin":"123456"}"#.into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_json(&mut ws).await.unwrap()["type"], "authenticated");
+}
+
+#[tokio::test]
+async fn wrong_ws_header_pin_counts_toward_lockout() {
+    let (cmd_tx, _cmd_rx) = mpsc::channel(64);
+    let (snap_tx, _) = watch::channel(None);
+    let handle = start(
+        ServerCfg {
+            http_addr: "127.0.0.1:0".parse().unwrap(),
+            osc_addr: None,
+            pin: Some("123456".into()),
+            allow_open: false,
+            auth: AuthPolicy {
+                max_failures: 2,
+                base_backoff: Duration::from_secs(30),
+                max_backoff: Duration::from_secs(30),
+            },
+            auth_timeout: Duration::from_millis(300),
+        },
+        cmd_tx,
+        snap_tx,
+    )
+    .await
+    .unwrap();
+
+    for bad in ["000000", "111111"] {
+        let url = format!("ws://{}/ws/v1", handle.http_addr);
+        let mut request =
+            tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+                url.as_str(),
+            )
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("x-hardout-pin", bad.parse().unwrap());
+        let err = tokio_tungstenite::connect_async(request)
+            .await
+            .expect_err("wrong header PIN must not upgrade");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("401") || msg.to_ascii_lowercase().contains("pin"),
+            "unexpected connect error: {msg}"
+        );
+    }
+
+    let url = format!("ws://{}/ws/v1", handle.http_addr);
+    let err = tokio_tungstenite::connect_async(&url)
+        .await
+        .expect_err("lockout must refuse the upgrade after header guesses");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("429") || msg.to_ascii_lowercase().contains("too many"),
+        "unexpected connect error: {msg}"
+    );
 }
 
 #[tokio::test]

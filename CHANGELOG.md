@@ -21,7 +21,9 @@ The first packaged release, for Windows, macOS and Linux.
 - CSV rundown import and export, `.hardout` project files, autosave, and crash
   recovery.
 - Optional LAN control by browser, HTTP, WebSocket and OSC, off by default.
-  See [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md).
+  HTTP/WS require a PIN of at least 6 digits unless open access is explicitly
+  allowed. OSC is a separate opt-in and cannot carry a PIN. See
+  [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md).
 
 ### Renamed
 
@@ -69,6 +71,16 @@ Security:
   restart with a new PIN.
 - An extreme time adjustment could bypass the one-hour limit.
 - Updated `cookie` to 0.18.3.
+- LAN HTTP/WS no longer start without a PIN unless the operator labels
+  allow-open access. PIN comparison is constant-time, failed attempts are
+  limited per address, and a PIN must be at least 6 digits.
+- OSC stays off unless opted in, and then binds the chosen interface.
+  `HARDOUT_OSC_BIND` is required with `HARDOUT_OSC_PORT`; there is no
+  `0.0.0.0` default. UDP cannot carry a PIN.
+- Environment auto-start now requires `HARDOUT_LAN_AUTOSTART=1` (or console
+  approval) plus a PIN of 6 or more digits; the old example `1234` is
+  refused. `HARDOUT_OSC_BIND` is required whenever `HARDOUT_OSC_PORT` is
+  set. The PIN is not encryption: the venue network must be closed.
 
 ### Known limitations
 

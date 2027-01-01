@@ -79,7 +79,9 @@ glibc.
 - If the operator console is closed while an output is open, the output keeps
   running. Launch HardOut again to get the console back.
 - For unattended machines, `HARDOUT_LAN_PORT=<port>` starts the LAN remote at
-  launch (see [REMOTE_CONTROL.md](REMOTE_CONTROL.md)) and
-  `HARDOUT_AUTO_OPEN=1` opens the default project's output. The last project
-  is not reloaded: after a reboot, open the show file or accept the recovery
-  prompt.
+  launch only with `HARDOUT_LAN_AUTOSTART=1` (or the operator-console
+  approval) and a PIN of at least 6 digits, or `HARDOUT_LAN_ALLOW_OPEN=1`
+  (see [REMOTE_CONTROL.md](REMOTE_CONTROL.md)). `HARDOUT_AUTO_OPEN=1` opens
+  the default project's output. The last project is not reloaded: after a
+  reboot, open the show file or accept the recovery prompt. The PIN is not
+  encryption; keep the venue network closed.

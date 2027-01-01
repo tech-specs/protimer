@@ -2,7 +2,7 @@
 //! fake engine channels — no Tauri, no engine, just the contract.
 
 use hardout_core::{Command, CommandSource, Engine, Project, Segment};
-use hardout_server::{start, CommandAck, RemoteRequest, ServerCfg};
+use hardout_server::{start, AuthPolicy, CommandAck, RemoteRequest, ServerCfg};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 
@@ -17,6 +17,17 @@ fn spawn_ack_engine(mut cmd_rx: mpsc::Receiver<RemoteRequest>) -> tokio::task::J
     })
 }
 
+fn test_cfg(pin: Option<String>, osc: bool) -> ServerCfg {
+    ServerCfg {
+        http_addr: "127.0.0.1:0".parse().unwrap(),
+        osc_addr: osc.then(|| "127.0.0.1:0".parse().unwrap()),
+        pin: pin.clone(),
+        allow_open: pin.is_none(),
+        auth: AuthPolicy::default(),
+        auth_timeout: Duration::from_millis(300),
+    }
+}
+
 async fn spawn_server(
     pin: Option<String>,
     osc: bool,
@@ -25,20 +36,19 @@ async fn spawn_server(
     mpsc::Receiver<RemoteRequest>,
     watch::Sender<Option<hardout_core::StateSnapshot>>,
 ) {
+    spawn_server_with(test_cfg(pin, osc)).await
+}
+
+async fn spawn_server_with(
+    cfg: ServerCfg,
+) -> (
+    hardout_server::ServerHandle,
+    mpsc::Receiver<RemoteRequest>,
+    watch::Sender<Option<hardout_core::StateSnapshot>>,
+) {
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
     let (snap_tx, _) = watch::channel(None);
-    let handle = start(
-        ServerCfg {
-            http_addr: "127.0.0.1:0".parse().unwrap(),
-            osc_addr: osc.then(|| "127.0.0.1:0".parse().unwrap()),
-            pin,
-            auth_timeout: Duration::from_millis(300),
-        },
-        cmd_tx,
-        snap_tx.clone(),
-    )
-    .await
-    .unwrap();
+    let handle = start(cfg, cmd_tx, snap_tx.clone()).await.unwrap();
     (handle, cmd_rx, snap_tx)
 }
 
@@ -85,13 +95,24 @@ async fn http_post_from(
     body: &str,
     origin: Option<&str>,
 ) -> (u16, String) {
+    http_post_headers(addr, path, body, Some("localhost"), origin).await
+}
+
+async fn http_post_headers(
+    addr: std::net::SocketAddr,
+    path: &str,
+    body: &str,
+    host: Option<&str>,
+    origin: Option<&str>,
+) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let host = host.map(|h| format!("Host: {h}\r\n")).unwrap_or_default();
     let origin = origin
         .map(|o| format!("Origin: {o}\r\n"))
         .unwrap_or_default();
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\n{host}{origin}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(req.as_bytes()).await.unwrap();
@@ -249,16 +270,170 @@ async fn state_endpoint_serves_latest_snapshot() {
 
 #[tokio::test]
 async fn pin_gates_http() {
-    let (handle, _cmd_rx, snap_tx) = spawn_server(Some("1234".into()), false).await;
+    let (handle, _cmd_rx, snap_tx) = spawn_server(Some("123456".into()), false).await;
     snap_tx.send_replace(Some(sample_snapshot()));
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let (status, _) = http_get(handle.http_addr, "/api/state", None).await;
     assert_eq!(status, 401);
-    let (status, _) = http_get(handle.http_addr, "/api/state", Some("9999")).await;
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("999999")).await;
     assert_eq!(status, 401);
-    let (status, _) = http_get(handle.http_addr, "/api/state", Some("1234")).await;
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("123456")).await;
     assert_eq!(status, 200);
+}
+
+#[tokio::test]
+async fn start_refuses_missing_pin_unless_allow_open() {
+    let (cmd_tx, _cmd_rx) = mpsc::channel(1);
+    let (snap_tx, _) = watch::channel(None);
+    let err = start(
+        ServerCfg {
+            allow_open: false,
+            ..test_cfg(None, false)
+        },
+        cmd_tx,
+        snap_tx,
+    )
+    .await
+    .err()
+    .expect("missing PIN must refuse to start");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+}
+
+#[tokio::test]
+async fn start_refuses_a_short_pin() {
+    let (cmd_tx, _cmd_rx) = mpsc::channel(1);
+    let (snap_tx, _) = watch::channel(None);
+    let err = start(
+        ServerCfg {
+            pin: Some("12345".into()),
+            allow_open: false,
+            ..test_cfg(Some("12345".into()), false)
+        },
+        cmd_tx,
+        snap_tx,
+    )
+    .await
+    .err()
+    .expect("short PIN must refuse to start");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+}
+
+#[tokio::test]
+async fn failed_pin_attempts_lock_out_the_ip() {
+    let (handle, _cmd_rx, snap_tx) = spawn_server_with(ServerCfg {
+        pin: Some("123456".into()),
+        allow_open: false,
+        auth: AuthPolicy {
+            max_failures: 2,
+            base_backoff: Duration::from_millis(250),
+            max_backoff: Duration::from_secs(2),
+        },
+        ..test_cfg(Some("123456".into()), false)
+    })
+    .await;
+    snap_tx.send_replace(Some(sample_snapshot()));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("000000")).await;
+    assert_eq!(status, 401);
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("111111")).await;
+    assert_eq!(status, 401);
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("222222")).await;
+    assert_eq!(status, 429);
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("123456")).await;
+    assert_eq!(status, 429, "correct PIN is refused while locked");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("123456")).await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test]
+async fn missing_pin_does_not_consume_attempt_budget() {
+    let (handle, _cmd_rx, snap_tx) = spawn_server_with(ServerCfg {
+        pin: Some("123456".into()),
+        allow_open: false,
+        auth: AuthPolicy {
+            max_failures: 2,
+            base_backoff: Duration::from_secs(30),
+            max_backoff: Duration::from_secs(30),
+        },
+        ..test_cfg(Some("123456".into()), false)
+    })
+    .await;
+    snap_tx.send_replace(Some(sample_snapshot()));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    for _ in 0..8 {
+        let (status, _) = http_get(handle.http_addr, "/api/state", None).await;
+        assert_eq!(status, 401);
+    }
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("123456")).await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test]
+async fn concurrent_http_pin_guesses_cannot_outrun_lockout() {
+    let (handle, _cmd_rx, snap_tx) = spawn_server_with(ServerCfg {
+        pin: Some("123456".into()),
+        allow_open: false,
+        auth: AuthPolicy {
+            max_failures: 2,
+            base_backoff: Duration::from_secs(30),
+            max_backoff: Duration::from_secs(30),
+        },
+        ..test_cfg(Some("123456".into()), false)
+    })
+    .await;
+    snap_tx.send_replace(Some(sample_snapshot()));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let addr = handle.http_addr;
+    let mut joins = Vec::new();
+    for _ in 0..8 {
+        joins.push(tokio::spawn(async move {
+            http_get(addr, "/api/state", Some("000000")).await.0
+        }));
+    }
+    let mut statuses = Vec::new();
+    for join in joins {
+        statuses.push(join.await.unwrap());
+    }
+    assert!(
+        statuses.iter().all(|&s| s == 401 || s == 429),
+        "burst must be denied or locked, got {statuses:?}"
+    );
+    assert!(
+        statuses.iter().filter(|&&s| s == 401).count() <= 2,
+        "at most max_failures guesses may land before lockout, got {statuses:?}"
+    );
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("123456")).await;
+    assert_eq!(
+        status, 429,
+        "correct PIN is refused after a concurrent burst"
+    );
+}
+
+#[tokio::test]
+async fn osc_stays_off_unless_opted_in() {
+    let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    assert!(
+        handle.osc_addr.is_none(),
+        "HTTP-only start must not bind OSC"
+    );
+
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let packet = rosc::encoder::encode(&rosc::OscPacket::Message(rosc::OscMessage {
+        addr: "/hardout/display/blackout".into(),
+        args: vec![rosc::OscType::Int(1)],
+    }))
+    .unwrap();
+    let _ = socket.send_to(&packet, handle.http_addr).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), cmd_rx.recv())
+            .await
+            .is_err(),
+        "OSC commands including blackout must not run when OSC is off"
+    );
 }
 
 #[tokio::test]
@@ -317,6 +492,38 @@ async fn cross_origin_command_post_is_rejected() {
         let (status, _) = http_post_from(handle.http_addr, "/api/v1/command", body, origin).await;
         assert_eq!(status, want, "origin {origin:?}");
     }
+}
+
+#[tokio::test]
+async fn origin_without_host_is_rejected() {
+    let (handle, cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    spawn_ack_engine(cmd_rx);
+    let body = r#"{"type":"next_cue"}"#;
+    for host in [None, Some("")] {
+        let (status, _) = http_post_headers(
+            handle.http_addr,
+            "/api/v1/command",
+            body,
+            host,
+            Some("http://evil.example"),
+        )
+        .await;
+        assert_eq!(status, 403, "Origin with host {host:?} must be rejected");
+    }
+}
+
+#[tokio::test]
+async fn companion_request_with_no_origin_passes() {
+    let (handle, cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    spawn_ack_engine(cmd_rx);
+    let (status, _) = http_post_from(
+        handle.http_addr,
+        "/api/v1/command",
+        r#"{"type":"next_cue"}"#,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "no Origin (Companion) must still pass");
 }
 
 #[tokio::test(flavor = "multi_thread")]
