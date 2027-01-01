@@ -95,13 +95,24 @@ async fn http_post_from(
     body: &str,
     origin: Option<&str>,
 ) -> (u16, String) {
+    http_post_headers(addr, path, body, Some("localhost"), origin).await
+}
+
+async fn http_post_headers(
+    addr: std::net::SocketAddr,
+    path: &str,
+    body: &str,
+    host: Option<&str>,
+    origin: Option<&str>,
+) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let host = host.map(|h| format!("Host: {h}\r\n")).unwrap_or_default();
     let origin = origin
         .map(|o| format!("Origin: {o}\r\n"))
         .unwrap_or_default();
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\n{host}{origin}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(req.as_bytes()).await.unwrap();
@@ -481,6 +492,38 @@ async fn cross_origin_command_post_is_rejected() {
         let (status, _) = http_post_from(handle.http_addr, "/api/v1/command", body, origin).await;
         assert_eq!(status, want, "origin {origin:?}");
     }
+}
+
+#[tokio::test]
+async fn origin_without_host_is_rejected() {
+    let (handle, cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    spawn_ack_engine(cmd_rx);
+    let body = r#"{"type":"next_cue"}"#;
+    for host in [None, Some("")] {
+        let (status, _) = http_post_headers(
+            handle.http_addr,
+            "/api/v1/command",
+            body,
+            host,
+            Some("http://evil.example"),
+        )
+        .await;
+        assert_eq!(status, 403, "Origin with host {host:?} must be rejected");
+    }
+}
+
+#[tokio::test]
+async fn companion_request_with_no_origin_passes() {
+    let (handle, cmd_rx, _snap_tx) = spawn_server(None, false).await;
+    spawn_ack_engine(cmd_rx);
+    let (status, _) = http_post_from(
+        handle.http_addr,
+        "/api/v1/command",
+        r#"{"type":"next_cue"}"#,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "no Origin (Companion) must still pass");
 }
 
 #[tokio::test(flavor = "multi_thread")]

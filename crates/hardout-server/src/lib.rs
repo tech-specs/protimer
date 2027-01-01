@@ -269,20 +269,24 @@ fn pin_gate(state: &ServerState, headers: &HeaderMap, ip: IpAddr) -> Option<Resp
 /// bundled remote is served from this same host, so a present Origin must
 /// match our Host. Otherwise any web page open on a machine that can reach
 /// this server could drive a show that has no PIN. Programmatic clients
-/// (Companion etc.) send no Origin and pass.
+/// (Companion etc.) send no Origin and pass. Origin without Host is rejected:
+/// there is nothing to match against.
 fn origin_ok(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) else {
         return true;
     };
-    let host = headers
+    let Some(host) = headers
         .get("host")
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+        .filter(|h| !h.is_empty())
+    else {
+        return false;
+    };
     let origin_host = origin
         .strip_prefix("http://")
         .or_else(|| origin.strip_prefix("https://"))
         .unwrap_or(origin);
-    host.is_empty() || origin_host == host
+    origin_host == host
 }
 
 async fn serve_remote_ui() -> impl IntoResponse {
