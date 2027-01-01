@@ -61,10 +61,17 @@ in the release notes or fix before publishing.
 
 ## 4. Linux compatibility floor (enforced)
 
-The AppImage bundles the build machine's libraries, so it needs at least that
-machine's glibc. The Linux job is therefore pinned to `ubuntu-22.04` rather
-than `ubuntu-latest`, and the build fails if the AppImage needs glibc newer
-than 2.35.
+The AppImage bundles libraries from the build machine, so it needs at least
+that machine's glibc. Linux **deb, rpm and AppImage** jobs must therefore:
+
+- run on `ubuntu-22.04`, not `ubuntu-latest`
+- pin the Rust toolchain to a version (not the floating `stable` channel)
+- fail if `objdump -T` shows any Linux binary requiring a GLIBC symbol
+  newer than **2.35** (see `.github/scripts/check-glibc-floor.sh`)
+
+The app is also linked against **WebKitGTK 4.1** (`libwebkit2gtk-4.1.so.0`).
+That is a runtime requirement on every Linux package, including the
+AppImage. Document it in `docs/INSTALL.md`.
 
 GitHub is retiring the `ubuntu-22.04` image, with April 2027 as the reported
 end date. When it goes, move to `ubuntu-24.04`, raise the limit in
