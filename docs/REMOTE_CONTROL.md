@@ -11,7 +11,7 @@ OSC** in the operator console, or at launch with environment variables:
 | `HARDOUT_LAN_PIN=123456` | Require this PIN from HTTP and WebSocket clients. At least 6 digits. |
 | `HARDOUT_LAN_ALLOW_OPEN=1` | Explicit labelled choice to run HTTP/WS with no PIN. A PIN still wins if both are set. |
 | `HARDOUT_OSC_PORT=4591` | Opt in to OSC on this UDP port. OSC stays off unless this is set (or the operator enables OSC in the console). |
-| `HARDOUT_OSC_BIND=127.0.0.1` | Interface OSC binds. Default `0.0.0.0` only when OSC is opted in via `HARDOUT_OSC_PORT`. |
+| `HARDOUT_OSC_BIND=127.0.0.1` | Interface OSC binds. Required when `HARDOUT_OSC_PORT` is set; there is no `0.0.0.0` default. |
 
 HTTP listens on every network interface of the machine. OSC binds the address
 you chose.

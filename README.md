@@ -97,7 +97,8 @@ is a show tool, not an Electron app). See
   reference: [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md)
 - **Headless/rack options** — `HARDOUT_LAN_PORT` starts the control server
   at launch only with `HARDOUT_LAN_AUTOSTART=1` (or console approval) and a
-  PIN or `HARDOUT_LAN_ALLOW_OPEN=1`. `HARDOUT_OSC_PORT` opts in to OSC;
+  PIN or `HARDOUT_LAN_ALLOW_OPEN=1`. `HARDOUT_OSC_PORT` plus
+  `HARDOUT_OSC_BIND` opts in to OSC.
   `HARDOUT_AUTO_OPEN=1` opens the default project's output at launch (the
   last project is not reloaded)
 

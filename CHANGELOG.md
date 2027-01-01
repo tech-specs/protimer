@@ -74,8 +74,9 @@ Security:
 - LAN HTTP/WS no longer start without a PIN unless the operator labels
   allow-open access. PIN comparison is constant-time, failed attempts are
   limited per address, and a PIN must be at least 6 digits.
-- OSC stays off unless opted in, and then binds the chosen interface. UDP
-  cannot carry a PIN.
+- OSC stays off unless opted in, and then binds the chosen interface.
+  `HARDOUT_OSC_BIND` is required with `HARDOUT_OSC_PORT`; there is no
+  `0.0.0.0` default. UDP cannot carry a PIN.
 - Environment auto-start requires consent (`HARDOUT_LAN_AUTOSTART` or the
   operator-console approval). The PIN is not encryption: the venue network
   must be closed.

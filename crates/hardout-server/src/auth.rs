@@ -42,6 +42,9 @@ pub struct AutostartSpec {
     pub allow_open: bool,
 }
 
+/// Cap on tracked source addresses so a scan cannot grow `by_ip` without bound.
+const MAX_TRACKED_IPS: usize = 1024;
+
 /// Failed PIN attempts from one source address, with lockout after the limit.
 #[derive(Debug)]
 pub struct AuthLimiter {
@@ -72,7 +75,28 @@ impl AuthLimiter {
         until.checked_duration_since(now)
     }
 
+    fn evict_if_needed(&mut self, keep: IpAddr, now: Instant) {
+        if self.by_ip.len() < MAX_TRACKED_IPS || self.by_ip.contains_key(&keep) {
+            return;
+        }
+        let unlocked = self
+            .by_ip
+            .iter()
+            .find(|(k, rec)| {
+                **k != keep && rec.locked_until.map(|until| until <= now).unwrap_or(true)
+            })
+            .map(|(k, _)| *k);
+        if let Some(victim) = unlocked {
+            self.by_ip.remove(&victim);
+            return;
+        }
+        if let Some(victim) = self.by_ip.keys().copied().find(|k| *k != keep) {
+            self.by_ip.remove(&victim);
+        }
+    }
+
     pub fn record_failure(&mut self, ip: IpAddr, now: Instant) {
+        self.evict_if_needed(ip, now);
         let rec = self.by_ip.entry(ip).or_default();
         rec.failures = rec.failures.saturating_add(1);
         if rec.failures >= self.max_failures {
@@ -126,8 +150,8 @@ pub fn resolve_http_pin(pin: Option<String>, allow_open: bool) -> Result<Option<
 }
 
 /// OSC is off unless the caller opts in. UDP has no PIN field, so a bind
-/// address must be chosen when it is on. An empty bind is an error; env
-/// auto-start supplies `0.0.0.0` itself when the operator set `HARDOUT_OSC_PORT`.
+/// address must be chosen when it is on. An empty bind is an error, including
+/// on env auto-start: `HARDOUT_OSC_PORT` without `HARDOUT_OSC_BIND` fails.
 pub fn resolve_osc_addr(
     osc_enabled: bool,
     bind: Option<&str>,
@@ -183,8 +207,8 @@ pub fn parse_autostart_env(
                 .trim()
                 .parse()
                 .map_err(|_| "HARDOUT_OSC_PORT is not a valid port".to_string())?;
-            let bind = get("HARDOUT_OSC_BIND").unwrap_or_else(|| "0.0.0.0".into());
-            resolve_osc_addr(true, Some(bind.trim()), port)?
+            let bind = get("HARDOUT_OSC_BIND");
+            resolve_osc_addr(true, bind.as_deref(), port)?
         }
         None => None,
     };
@@ -365,5 +389,44 @@ mod tests {
         ]);
         let spec = parse_autostart_env(get(&map), false).unwrap().unwrap();
         assert_eq!(spec.osc_bind, Some("127.0.0.1:4591".parse().unwrap()));
+    }
+
+    #[test]
+    fn autostart_osc_port_without_bind_is_an_error() {
+        let map = env(&[
+            ("HARDOUT_LAN_PORT", "4590"),
+            ("HARDOUT_LAN_AUTOSTART", "1"),
+            ("HARDOUT_LAN_PIN", "123456"),
+            ("HARDOUT_OSC_PORT", "4591"),
+        ]);
+        let err = parse_autostart_env(get(&map), false).unwrap_err();
+        assert!(
+            err.contains("bind"),
+            "port without bind must fail like the console, got {err}"
+        );
+    }
+
+    #[test]
+    fn limiter_caps_tracked_addresses() {
+        let mut lim = AuthLimiter::from_policy(&AuthPolicy {
+            max_failures: 5,
+            base_backoff: Duration::from_secs(1),
+            max_backoff: Duration::from_secs(1),
+        });
+        let t0 = Instant::now();
+        for i in 0..(MAX_TRACKED_IPS as u32 + 50) {
+            let ip = IpAddr::from([
+                10,
+                ((i >> 16) & 0xff) as u8,
+                ((i >> 8) & 0xff) as u8,
+                (i & 0xff) as u8,
+            ]);
+            lim.record_failure(ip, t0);
+        }
+        assert!(
+            lim.by_ip.len() <= MAX_TRACKED_IPS,
+            "tracked {} addresses",
+            lim.by_ip.len()
+        );
     }
 }

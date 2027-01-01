@@ -105,7 +105,7 @@ pub fn set_lan_autostart_approved(
 /// Headless/rack auto-start: `HARDOUT_LAN_PORT=4590` plus consent
 /// (`HARDOUT_LAN_AUTOSTART=1` or the operator-console approval) and a PIN
 /// of at least 6 digits (or `HARDOUT_LAN_ALLOW_OPEN=1`). OSC stays off
-/// unless `HARDOUT_OSC_PORT` is set; UDP cannot carry a PIN.
+/// unless `HARDOUT_OSC_PORT` and `HARDOUT_OSC_BIND` are set; UDP cannot carry a PIN.
 pub fn autostart_from_env(app: &AppHandle) {
     let persisted = {
         let state = app.state::<AppState>();
