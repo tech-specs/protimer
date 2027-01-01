@@ -77,9 +77,10 @@ Security:
 - OSC stays off unless opted in, and then binds the chosen interface.
   `HARDOUT_OSC_BIND` is required with `HARDOUT_OSC_PORT`; there is no
   `0.0.0.0` default. UDP cannot carry a PIN.
-- Environment auto-start requires consent (`HARDOUT_LAN_AUTOSTART` or the
-  operator-console approval). The PIN is not encryption: the venue network
-  must be closed.
+- Environment auto-start now requires `HARDOUT_LAN_AUTOSTART=1` (or console
+  approval) plus a PIN of 6 or more digits; the old example `1234` is
+  refused. `HARDOUT_OSC_BIND` is required whenever `HARDOUT_OSC_PORT` is
+  set. The PIN is not encryption: the venue network must be closed.
 
 ### Known limitations
 
