@@ -49,14 +49,9 @@ xattr -dr com.apple.quarantine /Applications/HardOut.app
 
 ## Linux
 
-Every Linux build of HardOut is a GTK 3 + **WebKitGTK 4.1** app. At runtime
-you need:
-
-- **glibc 2.35** or later (Ubuntu 22.04, Debian 12, or newer). Check with
-  `ldd --version`.
-- **WebKitGTK 4.1** — the shared library `libwebkit2gtk-4.1-0` on
-  Debian/Ubuntu, `webkit2gtk4.1` on Fedora. The binary is linked against
-  `libwebkit2gtk-4.1.so.0`; without it the process will not start.
+Every Linux build of HardOut is a GTK 3 + **WebKitGTK 4.1** app. All of
+them need **glibc 2.35** or later (Ubuntu 22.04, Debian 12, or newer;
+`ldd --version`).
 
 | File | Install |
 |---|---|
@@ -66,14 +61,16 @@ you need:
 
 The deb and rpm declare `libwebkit2gtk-4.1-0` / `webkit2gtk4.1` and
 `libgtk-3-0`, so the package manager installs WebKitGTK 4.1. The AppImage
-bundles most other libraries but **not** glibc and **not** WebKitGTK 4.1 —
-install the WebKitGTK 4.1 package from your distro before running it.
+bundles WebKitGTK 4.1 (and JavaScriptCore / WebKitWebProcess) but **not**
+glibc. deb/rpm pick up WebKitGTK security patches from the OS; the AppImage
+only gets those patches with a new HardOut release, so prefer deb or rpm on
+show machines.
 
 | Package | Works on |
 |---|---|
 | deb | Ubuntu 22.04 or later, Debian 12 or later |
 | rpm | Fedora; RHEL 10 and its clones with EPEL enabled |
-| AppImage | Any x86-64 distribution with glibc 2.35 or later **and** WebKitGTK 4.1 |
+| AppImage | Any x86-64 distribution with glibc 2.35 or later (`ldd --version`) |
 
 RHEL 9 is not supported: it has neither WebKitGTK 4.1 nor a recent enough
 glibc.

@@ -34,7 +34,7 @@ Installers for every platform are on the
 | **macOS 10.15+** (Intel + Apple Silicon) | `HardOut_<version>_universal.dmg` | One universal build; needs a one-time approval on first launch |
 | **Debian 12+ / Ubuntu 22.04+** | `HardOut_<version>_amd64.deb` | `sudo apt install ./HardOut_*.deb` |
 | **Fedora / RHEL 10** | `HardOut_<version>_x86_64.rpm` | `sudo dnf install ./HardOut_*.rpm`; RHEL needs EPEL |
-| **Other Linux** (glibc 2.35+ and WebKitGTK 4.1) | `HardOut_<version>_amd64.AppImage` | `chmod +x`, then run; install `libwebkit2gtk-4.1-0` (or the distro equivalent) |
+| **Other Linux** (glibc 2.35+) | `HardOut_<version>_amd64.AppImage` | `chmod +x`, then run |
 
 Every release includes `SHA256SUMS.txt` for download verification. Releases
 are built by [`release.yml`](.github/workflows/release.yml) with enforced

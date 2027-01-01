@@ -59,19 +59,25 @@ releases. Growth in HardOut shows up in the standard installers.
 Warnings fire above target; treat a new warning as a regression to explain
 in the release notes or fix before publishing.
 
-## 4. Linux compatibility floor (enforced)
+## 4. Linux compatibility floor
 
-The AppImage bundles libraries from the build machine, so it needs at least
-that machine's glibc. Linux **deb, rpm and AppImage** jobs must therefore:
+The AppImage bundles libraries from the build machine, including
+**WebKitGTK 4.1** (`libwebkit2gtk-4.1.so.0`, JavaScriptCore, and
+WebKitWebProcess), so it needs at least that machine's glibc. Linux **deb,
+rpm and AppImage** jobs should:
 
 - run on `ubuntu-22.04`, not `ubuntu-latest`
 - pin the Rust toolchain to a version (not the floating `stable` channel)
 - fail if `objdump -T` shows any Linux binary requiring a GLIBC symbol
   newer than **2.35** (see `.github/scripts/check-glibc-floor.sh`)
 
-The app is also linked against **WebKitGTK 4.1** (`libwebkit2gtk-4.1.so.0`).
-That is a runtime requirement on every Linux package, including the
-AppImage. Document it in `docs/INSTALL.md`.
+The runner is already `ubuntu-22.04` and the AppImage glibc check is in
+place. Pinning the Rust toolchain (today `release.yml` still uses floating
+`stable`) and scanning the deb and rpm as well as the AppImage are pending
+the PT-8 workflow patch.
+
+deb and rpm take WebKitGTK 4.1 from the OS. Document that, and that the
+AppImage bundles it, in `docs/INSTALL.md`.
 
 GitHub is retiring the `ubuntu-22.04` image, with April 2027 as the reported
 end date. When it goes, move to `ubuntu-24.04`, raise the limit in
