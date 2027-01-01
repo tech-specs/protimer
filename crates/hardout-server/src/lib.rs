@@ -13,14 +13,21 @@
 //! from the engine; transport acceptance alone is never treated as success.
 
 pub mod ack;
+pub mod auth;
 pub mod osc;
 pub mod remote;
 mod remote_ui;
 
 pub use ack::{CommandAck, RemoteCmdTx, RemoteRequest, ACK_TIMEOUT};
+pub use auth::{
+    env_flag, parse_autostart_env, pin_matches, resolve_http_pin, resolve_osc_addr, validate_pin,
+    AuthPolicy, AutostartSpec, PIN_MIN_DIGITS,
+};
 pub use remote::{RemoteCommandV1, RemoteError};
 
 use ack::make_request;
+use auth::AuthLimiter;
+use axum::extract::connect_info::ConnectInfo;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
@@ -30,30 +37,44 @@ use axum::routing::{get, post};
 use axum::Router;
 use hardout_core::{CommandSource, StateSnapshot};
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 #[derive(Debug, Clone)]
 pub struct ServerCfg {
     pub http_addr: SocketAddr,
-    /// OSC UDP listener; `None` disables OSC.
+    /// OSC UDP listener; `None` disables OSC. OSC cannot carry a PIN.
     pub osc_addr: Option<SocketAddr>,
-    /// Optional 4-digit PIN for HTTP/WS (OSC stays open per venue convention;
-    /// it has its own on/off switch via `osc_addr`).
+    /// HTTP/WS PIN. Must be at least 6 digits unless `allow_open` is set.
+    /// This is not encryption: traffic is plaintext HTTP on the LAN.
     pub pin: Option<String>,
+    /// Explicit labelled choice to run HTTP/WS with no PIN. Ignored when a
+    /// PIN is present. OSC is never covered by this flag.
+    pub allow_open: bool,
+    pub auth: AuthPolicy,
     /// How long an unauthenticated WS may sit before being closed.
     pub auth_timeout: std::time::Duration,
 }
 
 impl ServerCfg {
-    pub fn new(http_addr: SocketAddr, osc_addr: Option<SocketAddr>, pin: Option<String>) -> Self {
-        Self {
+    pub fn new(
+        http_addr: SocketAddr,
+        osc_addr: Option<SocketAddr>,
+        pin: Option<String>,
+        allow_open: bool,
+    ) -> Result<Self, String> {
+        let pin = resolve_http_pin(pin, allow_open)?;
+        Ok(Self {
             http_addr,
             osc_addr,
             pin,
+            allow_open,
+            auth: AuthPolicy::default(),
             auth_timeout: std::time::Duration::from_secs(10),
-        }
+        })
     }
 }
 
@@ -63,6 +84,7 @@ struct ServerState {
     /// Latest-value snapshot fan-out (`None` until the first emit).
     snap_tx: watch::Sender<Option<StateSnapshot>>,
     pin: Option<String>,
+    limiter: Arc<Mutex<AuthLimiter>>,
     auth_timeout: std::time::Duration,
     /// Turns true when the server is stopped.
     stopped: watch::Receiver<bool>,
@@ -109,11 +131,14 @@ pub async fn start(
     cmd_tx: mpsc::Sender<RemoteRequest>,
     snap_tx: watch::Sender<Option<StateSnapshot>>,
 ) -> std::io::Result<ServerHandle> {
+    let pin = resolve_http_pin(cfg.pin.clone(), cfg.allow_open)
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
     let (stop_tx, stopped) = watch::channel(false);
     let state = ServerState {
         cmd_tx: cmd_tx.clone(),
         snap_tx,
-        pin: cfg.pin.clone(),
+        pin,
+        limiter: Arc::new(Mutex::new(AuthLimiter::from_policy(&cfg.auth))),
         auth_timeout: cfg.auth_timeout,
         stopped: stopped.clone(),
     };
@@ -150,7 +175,8 @@ pub async fn start(
         let until_stopped = async move {
             let _ = stopped.wait_for(|stopped| *stopped).await;
         };
-        let _ = axum::serve(listener, app)
+        let make_svc = app.into_make_service_with_connect_info::<SocketAddr>();
+        let _ = axum::serve(listener, make_svc)
             .with_graceful_shutdown(until_stopped)
             .await;
     });
@@ -179,14 +205,48 @@ async fn refuse_once_stopped(
     }
 }
 
-fn pin_ok(state: &ServerState, headers: &HeaderMap) -> bool {
-    match &state.pin {
-        None => true,
-        Some(pin) => headers
-            .get("x-hardout-pin")
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v == pin)
-            .unwrap_or(false),
+#[derive(Clone, Copy)]
+enum PinOutcome {
+    Ok,
+    Denied,
+    Locked,
+}
+
+fn limiter_lock(state: &ServerState) -> std::sync::MutexGuard<'_, AuthLimiter> {
+    state.limiter.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn pin_outcome(state: &ServerState, headers: &HeaderMap, ip: IpAddr) -> PinOutcome {
+    let Some(expected) = state.pin.as_deref() else {
+        return PinOutcome::Ok;
+    };
+    let now = Instant::now();
+    {
+        let limiter = limiter_lock(state);
+        if limiter.lockout_remaining(ip, now).is_some() {
+            return PinOutcome::Locked;
+        }
+    }
+    let Some(provided) = headers.get("x-hardout-pin").and_then(|v| v.to_str().ok()) else {
+        // Missing header is not a guess; the browser remote uses WS auth.
+        return PinOutcome::Denied;
+    };
+    if pin_matches(expected, provided) {
+        limiter_lock(state).record_success(ip);
+        PinOutcome::Ok
+    } else {
+        limiter_lock(state).record_failure(ip, now);
+        PinOutcome::Denied
+    }
+}
+
+fn pin_gate(state: &ServerState, headers: &HeaderMap, ip: IpAddr) -> Option<Response> {
+    match pin_outcome(state, headers, ip) {
+        PinOutcome::Ok => None,
+        PinOutcome::Denied => Some((StatusCode::UNAUTHORIZED, "PIN required").into_response()),
+        PinOutcome::Locked => {
+            Some((StatusCode::TOO_MANY_REQUESTS, "too many PIN attempts").into_response())
+        }
     }
 }
 
@@ -214,9 +274,13 @@ async fn serve_remote_ui() -> impl IntoResponse {
     Html(remote_ui::REMOTE_HTML)
 }
 
-async fn get_state(State(state): State<ServerState>, headers: HeaderMap) -> impl IntoResponse {
-    if !pin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+async fn get_state(
+    State(state): State<ServerState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Some(resp) = pin_gate(&state, &headers, addr.ip()) {
+        return resp;
     }
     let latest = state.snap_tx.borrow().clone();
     match latest {
@@ -235,14 +299,15 @@ fn ack_http_response(ack: CommandAck) -> axum::response::Response {
 
 async fn post_command(
     State(state): State<ServerState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: String,
 ) -> impl IntoResponse {
     if !origin_ok(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin request rejected").into_response();
     }
-    if !pin_ok(&state, &headers) {
-        return (StatusCode::UNAUTHORIZED, "PIN required").into_response();
+    if let Some(resp) = pin_gate(&state, &headers, addr.ip()) {
+        return resp;
     }
     let (id, cmd) = match remote::parse_remote_json_with_id(&body) {
         Ok(v) => v,
@@ -270,20 +335,40 @@ async fn post_command(
 
 async fn ws_upgrade(
     State(state): State<ServerState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     if !origin_ok(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin WebSocket rejected").into_response();
     }
+    let ip = addr.ip();
+    if state.pin.is_some()
+        && limiter_lock(&state)
+            .lockout_remaining(ip, Instant::now())
+            .is_some()
+    {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many PIN attempts").into_response();
+    }
     // Programmatic clients may pre-authenticate via the PIN header;
-    // browsers use the in-band handshake below.
-    let preauthed = state.pin.is_none() || pin_ok(&state, &headers);
+    // browsers use the in-band handshake below. A wrong header is not a
+    // counted guess — the handshake is still the one attempt on this socket.
+    let preauthed = match (
+        state.pin.as_deref(),
+        headers.get("x-hardout-pin").and_then(|v| v.to_str().ok()),
+    ) {
+        (None, _) => true,
+        (Some(expected), Some(provided)) if pin_matches(expected, provided) => {
+            limiter_lock(&state).record_success(ip);
+            true
+        }
+        _ => false,
+    };
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| {
             state
                 .clone()
-                .until_stopped(handle_ws(socket, state, preauthed))
+                .until_stopped(handle_ws(socket, state, preauthed, ip))
         })
         .into_response()
 }
@@ -301,7 +386,7 @@ fn control_msg(kind: &str) -> Message {
 /// `authenticated` / `auth_failed`. NOTHING (no snapshots, no command
 /// processing) happens before authentication succeeds. One attempt; failure
 /// or timeout closes the socket.
-async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
+async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool, ip: IpAddr) {
     let mut snap_rx = state.snap_tx.subscribe();
 
     if !preauthed {
@@ -315,9 +400,26 @@ async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool) {
         }
         let first = tokio::time::timeout(state.auth_timeout, socket.recv()).await;
         let ok = match first {
-            Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<AuthMsg>(&text)
-                .map(|m| m.r#type == "authenticate" && Some(m.pin) == state.pin)
-                .unwrap_or(false),
+            Ok(Some(Ok(Message::Text(text)))) => match serde_json::from_str::<AuthMsg>(&text) {
+                Ok(m) if m.r#type == "authenticate" => {
+                    let now = Instant::now();
+                    let mut limiter = limiter_lock(&state);
+                    if limiter.lockout_remaining(ip, now).is_some() {
+                        false
+                    } else if state
+                        .pin
+                        .as_deref()
+                        .is_some_and(|expected| pin_matches(expected, &m.pin))
+                    {
+                        limiter.record_success(ip);
+                        true
+                    } else {
+                        limiter.record_failure(ip, now);
+                        false
+                    }
+                }
+                _ => false,
+            },
             _ => false, // timeout, close, non-text, or transport error
         };
         if !ok {

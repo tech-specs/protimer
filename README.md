@@ -85,16 +85,19 @@ is a show tool, not an Electron app). See
   blank, style with theme tokens, then assign published layouts to outputs
 - **LAN remote + OSC** — off by default; when enabled, serves a
   self-contained browser remote (phone/tablet on the venue AP), a REST/WS
-  API, and a Bitfocus-Companion-friendly OSC surface
-  (`/hardout/timer/start`, `/hardout/cue/next`, `/hardout/message/set` …)
-  on ports 4590/4591. Optional PIN; every remote command is attributed by
-  source in the operator activity log. HTTP/WS return an authoritative
-  applied/rejected ack (optional client `id`, resulting snapshot `seq`) —
-  transport acceptance alone is never treated as engine success. OSC remains
-  fire-and-forget UDP. Full reference:
-  [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md)
-- **Headless/rack options** — `HARDOUT_LAN_PORT` / `HARDOUT_OSC_PORT` /
-  `HARDOUT_LAN_PIN` auto-start the control server at launch;
+  API, and (only if opted in) a Bitfocus-Companion-friendly OSC surface
+  (`/hardout/timer/start`, `/hardout/cue/next`, `/hardout/message/set` …).
+  HTTP/WS require a PIN of at least 6 digits unless you explicitly allow
+  open access. The PIN is not encryption: traffic is plain HTTP, so the
+  venue network must be closed. OSC over UDP cannot carry a PIN. Every
+  remote command is attributed by source in the operator activity log.
+  HTTP/WS return an authoritative applied/rejected ack (optional client
+  `id`, resulting snapshot `seq`) — transport acceptance alone is never
+  treated as engine success. OSC remains fire-and-forget UDP. Full
+  reference: [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md)
+- **Headless/rack options** — `HARDOUT_LAN_PORT` starts the control server
+  at launch only with `HARDOUT_LAN_AUTOSTART=1` (or console approval) and a
+  PIN or `HARDOUT_LAN_ALLOW_OPEN=1`. `HARDOUT_OSC_PORT` opts in to OSC;
   `HARDOUT_AUTO_OPEN=1` opens the default project's output at launch (the
   last project is not reloaded)
 

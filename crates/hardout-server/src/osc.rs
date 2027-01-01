@@ -1,6 +1,9 @@
 //! OSC control surface, Bitfocus-Companion-generic-OSC friendly: flat
 //! addresses, simple i32/string args, no wildcards required.
 //!
+//! OSC is unauthenticated UDP and cannot carry a PIN. The listener is off
+//! unless the operator opts in, and then it binds only the chosen address.
+//!
 //! /hardout/timer/start|pause|toggle|reset
 //! /hardout/timer/adjust <i32 seconds>
 //! /hardout/cue/next|prev

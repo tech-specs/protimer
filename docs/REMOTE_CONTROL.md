@@ -6,16 +6,22 @@ OSC** in the operator console, or at launch with environment variables:
 
 | Variable | Effect |
 |---|---|
-| `HARDOUT_LAN_PORT=4590` | Start HTTP/WebSocket on this port. Required for the other two. |
-| `HARDOUT_OSC_PORT=4591` | Also listen for OSC on this UDP port. |
-| `HARDOUT_LAN_PIN=1234` | Require this PIN from HTTP and WebSocket clients. |
+| `HARDOUT_LAN_PORT=4590` | HTTP/WebSocket port. Does nothing at launch unless auto-start is approved. |
+| `HARDOUT_LAN_AUTOSTART=1` | Consent to start the LAN server at launch when `HARDOUT_LAN_PORT` is set. The operator console has the same approval. |
+| `HARDOUT_LAN_PIN=123456` | Require this PIN from HTTP and WebSocket clients. At least 6 digits. |
+| `HARDOUT_LAN_ALLOW_OPEN=1` | Explicit labelled choice to run HTTP/WS with no PIN. A PIN still wins if both are set. |
+| `HARDOUT_OSC_PORT=4591` | Opt in to OSC on this UDP port. OSC stays off unless this is set (or the operator enables OSC in the console). |
+| `HARDOUT_OSC_BIND=127.0.0.1` | Interface OSC binds. Default `0.0.0.0` only when OSC is opted in via `HARDOUT_OSC_PORT`. |
 
-It listens on every network interface of the machine. **Without a PIN, anyone
-who can reach the port can run the show, and OSC never has a PIN.** Keep it on
-an isolated show network. See [SECURITY.md](../SECURITY.md).
+HTTP listens on every network interface of the machine. OSC binds the address
+you chose.
 
-Traffic is plain HTTP, so the PIN keeps out casual visitors, not someone
-capturing packets on the same network.
+**The PIN is not encryption.** HTTP and WebSocket traffic is plaintext, so
+the PIN only keeps out casual visitors on a closed venue network. Someone
+capturing packets on that network can read it. OSC over UDP cannot carry a
+PIN at all — on-screen messages, blackout and every other OSC command are
+unauthenticated. Keep the venue network closed. See
+[SECURITY.md](../SECURITY.md).
 
 ## Browser remote
 
@@ -33,7 +39,7 @@ If a PIN is set, send it in the `X-HardOut-Pin` header.
 
 ```sh
 curl -X POST http://192.168.1.50:4590/api/v1/command \
-  -H 'X-HardOut-Pin: 1234' \
+  -H 'X-HardOut-Pin: 123456' \
   -d '{"type":"adjust_timer","delta_ms":60000,"id":"button-7"}'
 ```
 
@@ -56,6 +62,7 @@ nothing.
 | 401 | PIN missing or wrong |
 | 403 | A web page from another site tried to send a command |
 | 413 | Body larger than 64 KB |
+| 429 | Too many wrong PIN attempts from this address; wait and retry |
 | 503 | The app is not ready |
 | 504 | No answer from the engine within 2 seconds |
 
@@ -87,9 +94,10 @@ resets need confirmation at the operator console.
 Connect to `ws://<machine-ip>:4590/ws/v1` (`/ws` is an alias).
 
 1. If a PIN is set, the server sends `{"type":"auth_required"}`. Reply with
-   `{"type":"authenticate","pin":"1234"}` within 10 seconds. There is one
-   attempt per connection. Clients that can set headers may send
-   `X-HardOut-Pin` with the upgrade request instead.
+   `{"type":"authenticate","pin":"123456"}` within 10 seconds. There is one
+   attempt per connection. Wrong PINs also count toward a per-address limit
+   with backoff. Clients that can set headers may send `X-HardOut-Pin` with
+   the upgrade request instead.
 2. The server sends `{"type":"authenticated"}`, then the current state, then a
    new state whenever something changes (about 10 per second while a clock
    runs). A slow client skips to the newest state.
@@ -119,8 +127,12 @@ The fields most integrations need:
 
 ## OSC
 
-Send to UDP port 4591. In Companion, use the *Generic OSC* module. Numbers may
-be integers or floats.
+OSC is **off unless you opt in**. Send to the UDP port and bind address you
+chose (Companion: *Generic OSC*). Numbers may be integers or floats.
+
+OSC over UDP cannot carry a PIN. On-screen messages, blackout and the rest of
+this table run with no HTTP-style auth. Bind one interface on a closed venue
+network.
 
 | Address | Arguments |
 |---|---|
