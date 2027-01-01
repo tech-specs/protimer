@@ -91,3 +91,8 @@ Security:
   full length and counts down to zero.
 - HardOut does not reopen the last project at launch, so
   `HARDOUT_AUTO_OPEN=1` opens only the default project's output.
+- Linux deb and rpm need **glibc 2.35** and **WebKitGTK 4.1**
+  (`libwebkit2gtk-4.1-0`) at runtime. The AppImage needs glibc 2.35 and
+  bundles WebKitGTK 4.1; prefer deb or rpm on show machines so WebKit
+  security patches come from the OS. See
+  [docs/INSTALL.md](docs/INSTALL.md).
