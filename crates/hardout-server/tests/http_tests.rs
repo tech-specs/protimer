@@ -361,6 +361,48 @@ async fn missing_pin_does_not_consume_attempt_budget() {
 }
 
 #[tokio::test]
+async fn concurrent_http_pin_guesses_cannot_outrun_lockout() {
+    let (handle, _cmd_rx, snap_tx) = spawn_server_with(ServerCfg {
+        pin: Some("123456".into()),
+        allow_open: false,
+        auth: AuthPolicy {
+            max_failures: 2,
+            base_backoff: Duration::from_secs(30),
+            max_backoff: Duration::from_secs(30),
+        },
+        ..test_cfg(Some("123456".into()), false)
+    })
+    .await;
+    snap_tx.send_replace(Some(sample_snapshot()));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let addr = handle.http_addr;
+    let mut joins = Vec::new();
+    for _ in 0..8 {
+        joins.push(tokio::spawn(async move {
+            http_get(addr, "/api/state", Some("000000")).await.0
+        }));
+    }
+    let mut statuses = Vec::new();
+    for join in joins {
+        statuses.push(join.await.unwrap());
+    }
+    assert!(
+        statuses.iter().all(|&s| s == 401 || s == 429),
+        "burst must be denied or locked, got {statuses:?}"
+    );
+    assert!(
+        statuses.iter().filter(|&&s| s == 401).count() <= 2,
+        "at most max_failures guesses may land before lockout, got {statuses:?}"
+    );
+    let (status, _) = http_get(handle.http_addr, "/api/state", Some("123456")).await;
+    assert_eq!(
+        status, 429,
+        "correct PIN is refused after a concurrent burst"
+    );
+}
+
+#[tokio::test]
 async fn osc_stays_off_unless_opted_in() {
     let (handle, mut cmd_rx, _snap_tx) = spawn_server(None, false).await;
     assert!(

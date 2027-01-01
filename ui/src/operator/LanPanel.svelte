@@ -60,7 +60,8 @@
           oscEnabled,
           oscPort: Number(oscPort) || 4591,
           oscBind: oscEnabled ? oscBind.trim() : null,
-          pin: trimmed || null,
+          // Disabled leftover PIN must not override the labelled allow-open choice.
+          pin: allowOpen ? null : trimmed || null,
           allowOpen,
         });
         return;

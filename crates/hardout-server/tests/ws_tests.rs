@@ -285,6 +285,60 @@ async fn failed_ws_pin_attempts_lock_out_the_ip() {
 }
 
 #[tokio::test]
+async fn wrong_ws_header_pin_counts_toward_lockout() {
+    let (cmd_tx, _cmd_rx) = mpsc::channel(64);
+    let (snap_tx, _) = watch::channel(None);
+    let handle = start(
+        ServerCfg {
+            http_addr: "127.0.0.1:0".parse().unwrap(),
+            osc_addr: None,
+            pin: Some("123456".into()),
+            allow_open: false,
+            auth: AuthPolicy {
+                max_failures: 2,
+                base_backoff: Duration::from_secs(30),
+                max_backoff: Duration::from_secs(30),
+            },
+            auth_timeout: Duration::from_millis(300),
+        },
+        cmd_tx,
+        snap_tx,
+    )
+    .await
+    .unwrap();
+
+    for bad in ["000000", "111111"] {
+        let url = format!("ws://{}/ws/v1", handle.http_addr);
+        let mut request =
+            tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+                url.as_str(),
+            )
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("x-hardout-pin", bad.parse().unwrap());
+        let err = tokio_tungstenite::connect_async(request)
+            .await
+            .expect_err("wrong header PIN must not upgrade");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("401") || msg.to_ascii_lowercase().contains("pin"),
+            "unexpected connect error: {msg}"
+        );
+    }
+
+    let url = format!("ws://{}/ws/v1", handle.http_addr);
+    let err = tokio_tungstenite::connect_async(&url)
+        .await
+        .expect_err("lockout must refuse the upgrade after header guesses");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("429") || msg.to_ascii_lowercase().contains("too many"),
+        "unexpected connect error: {msg}"
+    );
+}
+
+#[tokio::test]
 async fn ws_watch_delivers_latest_not_backlog() {
     // Slow clients must not replay a queue of stale 100 ms frames: after a
     // burst of updates, the next observed snapshot is the newest only.

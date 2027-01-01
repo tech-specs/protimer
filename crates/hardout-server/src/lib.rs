@@ -216,38 +216,53 @@ fn limiter_lock(state: &ServerState) -> std::sync::MutexGuard<'_, AuthLimiter> {
     state.limiter.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn pin_outcome(state: &ServerState, headers: &HeaderMap, ip: IpAddr) -> PinOutcome {
-    let Some(expected) = state.pin.as_deref() else {
-        return PinOutcome::Ok;
-    };
-    let now = Instant::now();
-    {
-        let limiter = limiter_lock(state);
-        if limiter.lockout_remaining(ip, now).is_some() {
-            return PinOutcome::Locked;
-        }
+fn conclude_pin(
+    limiter: &mut AuthLimiter,
+    ip: IpAddr,
+    now: Instant,
+    expected: &str,
+    provided: &str,
+) -> PinOutcome {
+    if limiter.lockout_remaining(ip, now).is_some() {
+        return PinOutcome::Locked;
     }
-    let Some(provided) = headers.get("x-hardout-pin").and_then(|v| v.to_str().ok()) else {
-        // Missing header is not a guess; the browser remote uses WS auth.
-        return PinOutcome::Denied;
-    };
     if pin_matches(expected, provided) {
-        limiter_lock(state).record_success(ip);
+        limiter.record_success(ip);
         PinOutcome::Ok
     } else {
-        limiter_lock(state).record_failure(ip, now);
+        limiter.record_failure(ip, now);
         PinOutcome::Denied
     }
 }
 
-fn pin_gate(state: &ServerState, headers: &HeaderMap, ip: IpAddr) -> Option<Response> {
-    match pin_outcome(state, headers, ip) {
+fn pin_denied_response(outcome: PinOutcome) -> Option<Response> {
+    match outcome {
         PinOutcome::Ok => None,
         PinOutcome::Denied => Some((StatusCode::UNAUTHORIZED, "PIN required").into_response()),
         PinOutcome::Locked => {
             Some((StatusCode::TOO_MANY_REQUESTS, "too many PIN attempts").into_response())
         }
     }
+}
+
+fn pin_outcome(state: &ServerState, headers: &HeaderMap, ip: IpAddr) -> PinOutcome {
+    let Some(expected) = state.pin.as_deref() else {
+        return PinOutcome::Ok;
+    };
+    let now = Instant::now();
+    let mut limiter = limiter_lock(state);
+    if limiter.lockout_remaining(ip, now).is_some() {
+        return PinOutcome::Locked;
+    }
+    let Some(provided) = headers.get("x-hardout-pin").and_then(|v| v.to_str().ok()) else {
+        // Missing header is not a guess; the browser remote uses WS auth.
+        return PinOutcome::Denied;
+    };
+    conclude_pin(&mut limiter, ip, now, expected, provided)
+}
+
+fn pin_gate(state: &ServerState, headers: &HeaderMap, ip: IpAddr) -> Option<Response> {
+    pin_denied_response(pin_outcome(state, headers, ip))
 }
 
 /// Browsers attach Origin to WebSocket upgrades and cross-site POSTs; the
@@ -343,26 +358,28 @@ async fn ws_upgrade(
         return (StatusCode::FORBIDDEN, "cross-origin WebSocket rejected").into_response();
     }
     let ip = addr.ip();
-    if state.pin.is_some()
-        && limiter_lock(&state)
-            .lockout_remaining(ip, Instant::now())
-            .is_some()
-    {
-        return (StatusCode::TOO_MANY_REQUESTS, "too many PIN attempts").into_response();
-    }
     // Programmatic clients may pre-authenticate via the PIN header;
-    // browsers use the in-band handshake below. A wrong header is not a
-    // counted guess — the handshake is still the one attempt on this socket.
-    let preauthed = match (
-        state.pin.as_deref(),
-        headers.get("x-hardout-pin").and_then(|v| v.to_str().ok()),
-    ) {
-        (None, _) => true,
-        (Some(expected), Some(provided)) if pin_matches(expected, provided) => {
-            limiter_lock(&state).record_success(ip);
-            true
+    // browsers omit it and use the in-band handshake. A present header is a
+    // counted guess: a wrong value must not upgrade into a first-frame oracle.
+    let preauthed = match state.pin.as_deref() {
+        None => true,
+        Some(expected) => {
+            let now = Instant::now();
+            let mut limiter = limiter_lock(&state);
+            if limiter.lockout_remaining(ip, now).is_some() {
+                return (StatusCode::TOO_MANY_REQUESTS, "too many PIN attempts").into_response();
+            }
+            match headers.get("x-hardout-pin").and_then(|v| v.to_str().ok()) {
+                Some(provided) => {
+                    let outcome = conclude_pin(&mut limiter, ip, now, expected, provided);
+                    if let Some(resp) = pin_denied_response(outcome) {
+                        return resp;
+                    }
+                    true
+                }
+                None => false,
+            }
         }
-        _ => false,
     };
     ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| {
@@ -404,18 +421,14 @@ async fn handle_ws(mut socket: WebSocket, state: ServerState, preauthed: bool, i
                 Ok(m) if m.r#type == "authenticate" => {
                     let now = Instant::now();
                     let mut limiter = limiter_lock(&state);
-                    if limiter.lockout_remaining(ip, now).is_some() {
-                        false
-                    } else if state
-                        .pin
-                        .as_deref()
-                        .is_some_and(|expected| pin_matches(expected, &m.pin))
-                    {
-                        limiter.record_success(ip);
-                        true
-                    } else {
-                        limiter.record_failure(ip, now);
-                        false
+                    match state.pin.as_deref() {
+                        None => true,
+                        Some(expected) => {
+                            matches!(
+                                conclude_pin(&mut limiter, ip, now, expected, &m.pin),
+                                PinOutcome::Ok
+                            )
+                        }
                     }
                 }
                 _ => false,
